@@ -40,6 +40,10 @@ Convert options:
       --keep-metadata  do not strip EXIF/ICC data
       --delete-source  remove the source after a successful conversion
       --recursive      accept directories; process the image files inside
+      --files-from F   read input paths from F, one per line ("-" reads
+                       standard input)
+      --files-from0 F  like --files-from, but NUL-delimited (for names
+                       containing newlines)
       --dry-run        show the plan and write nothing
 
 Optimize options:
@@ -51,6 +55,10 @@ Optimize options:
       --backup         keep a copy of the original as FILE.egomat-orig
       --force          replace the file even when nothing got smaller
       --recursive      accept directories; process the image files inside
+      --files-from F   read input paths from F, one per line ("-" reads
+                       standard input)
+      --files-from0 F  like --files-from, but NUL-delimited (for names
+                       containing newlines)
       --dry-run        show the plan and write nothing
 
 Resize options:
@@ -60,6 +68,10 @@ Resize options:
                        (default), skip, overwrite, or ask
       --overwrite      shorthand for --on-conflict overwrite
       --recursive      accept directories; process the image files inside
+      --files-from F   read input paths from F, one per line ("-" reads
+                       standard input)
+      --files-from0 F  like --files-from, but NUL-delimited (for names
+                       containing newlines)
       --dry-run        show the plan and write nothing
 
 Menu actions (used by the desktop entries):
@@ -76,6 +88,8 @@ Examples:
   $EGOMAT_NAME convert -f avif -r 1920 -o "\$HOME/web" -- images/*.jpg
   $EGOMAT_NAME convert -f png --on-conflict skip -- *.jpg
   $EGOMAT_NAME convert -f webp --recursive -- photos/
+  $EGOMAT_NAME convert -f webp --files-from list.txt
+  $EGOMAT_NAME convert -f webp --files-from0 list0.txt
   $EGOMAT_NAME optimize -l balanced --backup -- photo.jpg
   $EGOMAT_NAME resize 1600 -- photo.jpg
   $EGOMAT_NAME info -- shot.png
@@ -125,6 +139,15 @@ Options:
                        counted as skipped inputs, separately from
                        failures (hidden files and directories are
                        ignored; symlinks to directories are not followed)
+      --files-from FILE read input paths from FILE, one per line; the
+                       file name "-" reads standard input. Paths are
+                       used exactly as listed (no globbing), in list
+                       order; blank lines are ignored. Several lists
+                       may be given and mix with command-line files;
+                       standard input can be listed once
+      --files-from0 FILE like --files-from, but paths are separated by
+                       NUL bytes, so file names containing newlines
+                       survive intact
       --dry-run        print the planned input, output, operation, and
                        conflict decision for each file and write nothing
       --quiet          print only errors
@@ -153,6 +176,9 @@ Examples:
   $EGOMAT_NAME convert -f webp --delete-source photo.jpg
   $EGOMAT_NAME convert --dry-run -f webp photo.jpg
   $EGOMAT_NAME convert -f webp --recursive -o web -- photos/
+  $EGOMAT_NAME convert -f webp --files-from list.txt
+  printf '%s\n' photo.jpg | $EGOMAT_NAME convert -f png --files-from -
+  $EGOMAT_NAME convert -f webp --files-from0 list0.txt
   $EGOMAT_NAME help convert
 EOF
 }
@@ -187,6 +213,11 @@ Options:
                        counted as skipped inputs, separately from
                        failures (hidden files and directories are
                        ignored; symlinks to directories are not followed)
+      --files-from FILE read input paths from FILE, one per line; "-"
+                       reads standard input. Blank lines are ignored and
+                       several lists may be given; standard input can be
+                       listed once
+      --files-from0 FILE like --files-from, but NUL-separated
       --dry-run        print the planned input, output, and replacement
                        decision for each file and write nothing
       --quiet          print only errors
@@ -214,6 +245,7 @@ Examples:
   $EGOMAT_NAME optimize -l light --backup photo.png photo2.jpg
   $EGOMAT_NAME optimize --dry-run --backup photo.jpg
   $EGOMAT_NAME optimize -l light --recursive -o optimized -- photos/
+  $EGOMAT_NAME optimize --files-from list.txt
   $EGOMAT_NAME help optimize
 EOF
 }
@@ -250,6 +282,11 @@ Options:
                        counted as skipped inputs, separately from
                        failures (hidden files and directories are
                        ignored; symlinks to directories are not followed)
+      --files-from FILE read input paths from FILE, one per line; "-"
+                       reads standard input. Blank lines are ignored and
+                       several lists may be given; standard input can be
+                       listed once
+      --files-from0 FILE like --files-from, but NUL-separated
       --dry-run        print the planned input, output, and conflict
                        decision for each file and write nothing
       --quiet          print only errors
@@ -276,6 +313,7 @@ Examples:
   $EGOMAT_NAME resize 200 --suffix -small -- photo.png
   $EGOMAT_NAME resize --dry-run 1600 -- photo.jpg
   $EGOMAT_NAME resize 200 --recursive -o thumbs -- photos/
+  $EGOMAT_NAME resize 200 --files-from list.txt
   $EGOMAT_NAME help resize
 EOF
 }
@@ -289,6 +327,11 @@ Usage:
   $EGOMAT_NAME info -- FILE...
 
 Options:
+      --files-from FILE read input paths from FILE, one per line; "-"
+                       reads standard input. Blank lines are ignored and
+                       several lists may be given; standard input can be
+                       listed once
+      --files-from0 FILE like --files-from, but NUL-separated
   -h, --help           show this help and exit
 
 Behaviour:
@@ -303,6 +346,7 @@ Examples:
   $EGOMAT_NAME info -- shot.png
   $EGOMAT_NAME info *.jpg
   $EGOMAT_NAME info -- -odd-image.png
+  $EGOMAT_NAME info --files-from list.txt
   $EGOMAT_NAME help info
 EOF
 }

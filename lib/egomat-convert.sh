@@ -361,6 +361,12 @@ cmd_convert() {
 
   while [ $# -gt 0 ]; do
     case $1 in
+      --files-from|--files-from0)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        take_file_list convert "$1" "$2"; shift 2 ;;
+      --files-from=*|--files-from0=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        take_file_list convert "${1%%=*}" "${1#*=}"; shift ;;
       -f|--format)
         [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         OPT_FORMAT=$(norm_format "$2"); shift 2 ;;
@@ -452,14 +458,22 @@ cmd_resize() {
     usage_resize
     return 0
   fi
-  # --dry-run and --recursive are also accepted before the geometry.
+  # --dry-run, --recursive, and --files-from/--files-from0 are also
+  # accepted before the geometry.
   OPT_RECURSIVE=0
-  while [ "${1-}" = "--dry-run" ] || [ "${1-}" = "--recursive" ]; do
-    case $1 in
-      --dry-run)   EGOMAT_DRY_RUN=1 ;;
-      --recursive) OPT_RECURSIVE=1 ;;
+  local -a files=()
+  while :; do
+    case ${1-} in
+      --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
+      --recursive) OPT_RECURSIVE=1; shift ;;
+      --files-from|--files-from0)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        take_file_list resize "$1" "$2"; shift 2 ;;
+      --files-from=*|--files-from0=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
+      *) break ;;
     esac
-    shift
   done
   local geo=${1-}
   [ $# -gt 0 ] && shift
@@ -470,9 +484,14 @@ cmd_resize() {
   # option loop, so both --suffix and --suffix= forms are covered.
 
   local outdir="" suffix="-resized" conflict=rename
-  local -a files=()
   while [ $# -gt 0 ]; do
     case $1 in
+      --files-from|--files-from0)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        take_file_list resize "$1" "$2"; shift 2 ;;
+      --files-from=*|--files-from0=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
       -o|--outdir|--output-dir)
         [ $# -ge 2 ] || die "option $1 needs a value"
         outdir=$2; shift 2 ;;
@@ -541,12 +560,27 @@ cmd_info() {
     usage_info
     return 0
   fi
-  [ "${1-}" = "--" ] && shift
-  [ $# -gt 0 ] || die "info: no input files"
+  local -a files=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --files-from|--files-from0)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        take_file_list info "$1" "$2"; shift 2 ;;
+      --files-from=*|--files-from0=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        take_file_list info "${1%%=*}" "${1#*=}"; shift ;;
+      --)
+        shift
+        while [ $# -gt 0 ]; do files+=("$1"); shift; done
+        ;;
+      *) files+=("$1"); shift ;;
+    esac
+  done
+  [ ${#files[@]} -gt 0 ] || die "info: no input files"
   # img_dims may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
   local f dims fmt sz
-  for f in "$@"; do
+  for f in "${files[@]}"; do
     if [ ! -f "$f" ]; then
       log_warn "not a file: $f"
       continue

@@ -427,6 +427,67 @@ check "recursive optimize accepts directories" \
 check "recursive optimize reports skipped inputs" bash -c \
   "'$EGOMAT' optimize -l light --recursive -o '$TMP/tree-opt2' -s -opt '$tree' 2>&1 | grep -q 'input(s) skipped'"
 
+# --- file lists ------------------------------------------------------------
+lists="$TMP/lists"
+mkdir -p -- "$lists"
+cp -- "$TMP/photo.png" "$lists/a.png"
+cp -- "$TMP/photo.jpg" "$lists/b.jpg"
+cp -- "$TMP/photo.png" "$lists/c.png"
+nulname=$'nul\nlist.png'
+cp -- "$TMP/photo.png" "$lists/$nulname"
+printf '%s\n' "$lists/a.png" '' "$lists/b.jpg" >"$lists/paths.txt"
+printf '%s\0' "$lists/a.png" "$lists/$nulname" >"$lists/paths0.txt"
+nulout="$lists/out5/nul"$'\n'"list.webp"
+
+check "files-from converts the listed files" bash -c \
+  "'$EGOMAT' convert -f webp --files-from '$lists/paths.txt' -o '$lists/out1' >/dev/null &&
+   test -s '$lists/out1/a.webp' && test -s '$lists/out1/b.webp'"
+check "files-from ignores blank lines" bash -c \
+  "n=0; for f in '$lists/out1'/*; do [ -f \"\$f\" ] && n=\$((n+1)); done; [ \"\$n\" -eq 2 ]"
+check "files-from mixes with command-line inputs" bash -c \
+  "'$EGOMAT' convert -f webp --files-from '$lists/paths.txt' '$lists/c.png' -o '$lists/out2' >/dev/null &&
+   test -s '$lists/out2/a.webp' && test -s '$lists/out2/b.webp' && test -s '$lists/out2/c.webp'"
+check "files-from accepts the = form" bash -c \
+  "'$EGOMAT' convert -f webp --files-from='$lists/paths.txt' -o '$lists/out3' >/dev/null &&
+   test -s '$lists/out3/a.webp'"
+check "files-from - reads standard input" bash -c \
+  "printf '%s\n' '$lists/a.png' | '$EGOMAT' convert -f webp --files-from - -o '$lists/out4' >/dev/null &&
+   test -s '$lists/out4/a.webp'"
+check "files-from0 handles newlines in file names" bash -c \
+  "'$EGOMAT' convert -f webp --files-from0 '$lists/paths0.txt' -o '$lists/out5' >/dev/null &&
+   test -s '$lists/out5/a.webp'"
+check "files-from0 output keeps the newline name" test -s "$nulout"
+check "file lists work for optimize" bash -c \
+  "'$EGOMAT' optimize --dry-run --files-from '$lists/paths.txt' | grep -q 'a.png'"
+check "file lists work for resize" bash -c \
+  "'$EGOMAT' resize 100 --dry-run --files-from '$lists/paths.txt' | grep -q 'a-resized.png'"
+check "file lists work for info" bash -c \
+  "'$EGOMAT' info --files-from '$lists/paths.txt' | grep -q 'a.png'"
+check "file list entries honour --recursive" bash -c \
+  "printf '%s\n' '$tree' >'$lists/dir.txt' &&
+   '$EGOMAT' convert -f webp --recursive --dry-run --files-from '$lists/dir.txt' | grep -q 'would convert'"
+check "file list dry run writes nothing" bash -c \
+  "'$EGOMAT' convert --dry-run -f webp --files-from '$lists/paths.txt' -o '$lists/out8' >/dev/null &&
+   ! test -e '$lists/out8'"
+check "file list dry run shows every file" bash -c \
+  "[ \"\$('$EGOMAT' convert --dry-run -f webp --files-from '$lists/paths.txt' | grep -c 'would convert')\" -eq 2 ]"
+printf '%s\n' "$lists/a.png" "$lists/missing.png" >"$lists/mixed.txt"
+check "file list keeps going after a missing entry" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from '$lists/mixed.txt' -o '$lists/out9' >/dev/null 2>&1 &&
+   test -s '$lists/out9/a.webp'"
+check "missing file list is refused" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from '$lists/nope.txt' -o '$lists/out6' >/dev/null 2>&1"
+check "missing file list processes nothing" bash -c \
+  "! test -e '$lists/out6'"
+check "directory as file list is refused" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from '$lists' >/dev/null 2>&1"
+check "files-from without a value is refused" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from >/dev/null 2>&1"
+check "empty files-from value is refused" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from= >/dev/null 2>&1"
+check "standard input can only be listed once" bash -c \
+  "! printf '%s\n' '$lists/a.png' | '$EGOMAT' convert -f webp --files-from - --files-from - -o '$lists/out7' >/dev/null 2>&1"
+
 # --- optimisation ----------------------------------------------------------
 if "$EGOMAT" formats 2>/dev/null | grep -q 'oxipng\s*yes\|optipng\s*yes\|pngquant\s*yes'; then
   cp -- "$TMP/photo.png" "$TMP/before.png"

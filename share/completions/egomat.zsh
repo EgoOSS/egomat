@@ -48,6 +48,7 @@ _egomat() {
     -l|--level)  _values 'level' $levels; return ;;
     --on-conflict) _values 'conflict policy' $conflicts; return ;;
     -o|--outdir|--output-dir|--prefix) _files -/; return ;;
+    --files-from|--files-from0) _files; return ;;
     -q|--quality|-r|--resize|--size|-s|--suffix) return ;;
   esac
 
@@ -60,7 +61,7 @@ _egomat() {
     case $word in
       --) break ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -73,15 +74,20 @@ _egomat() {
       convert)
         opts=(-f --format -q --quality -r --resize --size -o --outdir
               --output-dir -s --suffix --on-conflict --overwrite
-              --keep-metadata --delete-source --recursive --dry-run
+              --keep-metadata --delete-source --recursive
+              --files-from --files-from0 --dry-run
               --quiet --verbose -h --help) ;;
       optimize)
         opts=(-l --level -o --outdir --output-dir -s --suffix --on-conflict
-              --backup --force --recursive --dry-run --quiet --verbose
+              --backup --force --recursive
+              --files-from --files-from0 --dry-run --quiet --verbose
               -h --help) ;;
       resize)
         opts=(-o --outdir --output-dir -s --suffix --on-conflict --overwrite
-              --recursive --dry-run --quiet --verbose -h --help) ;;
+              --recursive --files-from --files-from0 --dry-run
+              --quiet --verbose -h --help) ;;
+      info)
+        opts=(--files-from --files-from0 -h --help) ;;
       install)
         opts=(--user --system --prefix --no-kde --no-freedesktop --no-app
               --gui --no-gui -n --dry-run -h --help) ;;

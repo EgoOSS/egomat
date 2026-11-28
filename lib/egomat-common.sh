@@ -248,6 +248,64 @@ is_image_name() {
   return 1
 }
 
+# ---------------------------------------------------------------------------
+# File lists. --files-from FILE reads newline-delimited paths, --files-from0
+# FILE reads NUL-delimited paths, and "-" reads standard input. Entries are
+# taken literally (no globbing or word splitting), in file order, and empty
+# entries are ignored. Each entry is added to the inputs exactly as if it had
+# been given on the command line. Standard input can only be listed once per
+# run.
+# ---------------------------------------------------------------------------
+EGOMAT_LIST_ENTRIES=()
+EGOMAT_STDIN_LIST_USED=0
+
+# Fill EGOMAT_LIST_ENTRIES from standard input: one path per line when $1
+# is a newline, one path per NUL when $1 is empty (bash collapses $'\0' to
+# an empty string, and read treats an empty delimiter as NUL).
+read_list_stream() {
+  local delim=$1 line
+  EGOMAT_LIST_ENTRIES=()
+  while IFS= read -r -d "$delim" line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    EGOMAT_LIST_ENTRIES+=("$line")
+  done
+}
+
+# Fill EGOMAT_LIST_ENTRIES with the paths named in the file list $2
+# ("-" reads standard input, once per run). $3 is the delimiter as for
+# read_list_stream. Dies with $1 as the command name when the list
+# cannot be read.
+read_file_list() {
+  local cmd=$1 src=$2 delim=$3
+  if [ "$src" = - ]; then
+    if [ "$EGOMAT_STDIN_LIST_USED" -eq 1 ]; then
+      die "$cmd: standard input can only be listed once"
+    fi
+    EGOMAT_STDIN_LIST_USED=1
+    read_list_stream "$delim"
+    return 0
+  fi
+  if [ -d "$src" ]; then
+    die "$cmd: file list is a directory: $src"
+  fi
+  [ -r "$src" ] || die "$cmd: cannot read file list: $src"
+  read_list_stream "$delim" <"$src"
+}
+
+# Handle the --files-from/--files-from0 options for the command in $1:
+# $2 is the option word, $3 its value. The listed paths are appended to
+# the caller's files array (bash dynamic scoping, like im_safe_source
+# sets its caller's variable).
+take_file_list() {
+  local cmd=$1 opt=$2 src=$3 delim
+  case $opt in
+    --files-from0*) delim=$'\0' ;;
+    *)              delim=$'\n' ;;
+  esac
+  read_file_list "$cmd" "$src" "$delim"
+  files+=("${EGOMAT_LIST_ENTRIES[@]}")
+}
+
 # Fill EGOMAT_INPUT_FILES from the input arguments. Regular files are kept
 # as given (their contents are checked later, per file). Directories are
 # walked only with OPT_RECURSIVE=1; without it they are a usage error that

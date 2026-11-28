@@ -46,7 +46,17 @@ _egomat_complete() {
     -o|--outdir|--output-dir|--prefix)
       COMPREPLY=( $(compgen -d -- "$cur") )
       return 0 ;;
+    --files-from|--files-from0)
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      return 0 ;;
     -q|--quality|-r|--resize|--size|-s|--suffix)
+      return 0 ;;
+  esac
+
+  # --files-from=FILE completes the file name after the equals sign.
+  case $cur in
+    --files-from=*|--files-from0=*)
+      COMPREPLY=( $(compgen -f -- "${cur#*=}") )
       return 0 ;;
   esac
 
@@ -59,7 +69,7 @@ _egomat_complete() {
     case $word in
       --) break ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -71,11 +81,13 @@ _egomat_complete() {
       "")
         opts="-h --help --quiet --verbose --no-ui --ui" ;;
       convert)
-        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --dry-run --quiet --verbose -h --help" ;;
+        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
       optimize)
-        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --dry-run --quiet --verbose -h --help" ;;
+        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
       resize)
-        opts="-o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --dry-run --quiet --verbose -h --help" ;;
+        opts="-o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
+      info)
+        opts="--files-from --files-from0 -h --help" ;;
       install)
         opts="--user --system --prefix --no-kde --no-freedesktop --no-app --gui --no-gui -n --dry-run -h --help" ;;
       uninstall)

@@ -575,6 +575,12 @@ cmd_optimize() {
 
   while [ $# -gt 0 ]; do
     case $1 in
+      --files-from|--files-from0)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        take_file_list optimize "$1" "$2"; shift 2 ;;
+      --files-from=*|--files-from0=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        take_file_list optimize "${1%%=*}" "${1#*=}"; shift ;;
       -l|--level)
         [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         OPT_LEVEL=$(norm_level "$2"); shift 2 ;;

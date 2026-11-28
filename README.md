@@ -130,6 +130,7 @@ between runs.
 egomat convert -f webp -q 80 -- *.png
 egomat convert -f avif -r 1920 -o "$HOME/web" -- images/*.jpg
 egomat convert -f webp --recursive -- photos/
+egomat convert -f webp --files-from list.txt
 egomat optimize -l balanced --backup -- photo.jpg
 egomat optimize -l aggressive --force -- photo.png
 egomat optimize -l light -o optimized -- photo.jpg
@@ -221,6 +222,28 @@ Outputs are written next to their sources by default, or flattened into
 duplicate names apart (with `rename`, `photo.webp`, `photo-1.webp`, ...).
 A later release will add a `--preserve-tree` option that mirrors the
 source subdirectory layout.
+
+### File lists
+
+`convert`, `optimize`, `resize`, and `info` can read their input paths from
+a file with `--files-from FILE`, one path per line, or with
+`--files-from0 FILE`, one path per NUL byte. The file name `-` reads
+standard input, so other tools can feed Egomat:
+
+```sh
+egomat convert -f webp --files-from list.txt
+find photos/ -name '*.jpg' -print0 | egomat convert -f avif --files-from0 -
+```
+
+Paths are used exactly as listed — no globbing or word splitting — in list
+order, and blank lines are ignored. Entries are treated exactly like
+command-line arguments: each may be a file, or a directory for
+`--recursive`, and a missing entry is reported as a failure when its turn
+comes. Several `--files-from`/`--files-from0` options may be combined with
+each other and with command-line file arguments; standard input can be
+listed once per run. Use `--files-from0` when file names may contain
+newlines. A missing or unreadable list file stops the run before any file
+is processed.
 
 ### Resize
 
