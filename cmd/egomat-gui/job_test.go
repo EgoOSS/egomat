@@ -36,7 +36,7 @@ func TestJobArgs(t *testing.T) {
 				action: "resize", files: []string{"/tmp/a.jpg"},
 				geometry: "1920x1080", suffix: "-resized",
 			},
-			want: []string{"resize", "1920x1080", "-s", "-resized", "/tmp/a.jpg"},
+			want: []string{"resize", "1920x1080", "-s", "-resized", "--", "/tmp/a.jpg"},
 		},
 	}
 
@@ -63,7 +63,8 @@ func TestValidGeometry(t *testing.T) {
 			t.Errorf("validGeometry(%q) = false, want true", g)
 		}
 	}
-	invalid := []string{"", "abc", "1920;rm -rf /", "-1920"}
+	invalid := []string{"", "abc", "1920;rm -rf /", "-1920", "!!!", "<>",
+		"1234567890123456789012345678901234567890"}
 	for _, g := range invalid {
 		if validGeometry(g) {
 			t.Errorf("validGeometry(%q) = true, want false", g)

@@ -22,9 +22,14 @@ format_supported() {
 }
 
 # Accept ImageMagick geometry: 1920, 1920x1080, 800x800!, 1920x>, x1080 ...
+# Must carry at least one digit and stay short: a size is handed to the
+# backends verbatim, and a 300-character string of punctuation is never a
+# size.
 check_geometry() {
   local g=${1-} allowed='^[0-9xX!<>^%]+$'
+  [ ${#g} -le 32 ] || return 1
   [[ $g =~ $allowed ]] || return 1
+  [[ $g =~ [0-9] ]] || return 1
   case $g in x|X) return 1 ;; esac
 }
 
@@ -166,7 +171,8 @@ rt_convert() {
   # IM 6 expands wildcard characters in file names itself; hand every
   # backend a wildcard-free link when the name needs one. The other
   # backends follow the link without trouble.
-  im_safe_source src "$src"
+  im_safe_source "$src"
+  src=$EGOMAT_IM_SOURCE
 
   local rc=1
   if rt_try_im "$src" "$out" "$fmt"; then
@@ -278,7 +284,7 @@ convert_one() {
     while :; do
       if claim_path "$out"; then
         claimed=1
-        EGOMAT_TEMP_FILES+=("$out")
+        egomat_claim "$out"
         break
       fi
       if [ -e "$out" ] || [ -L "$out" ]; then
@@ -304,7 +310,7 @@ convert_one() {
   # Keep the target extension on the temporary file so encoders can sniff
   # it; egomat_temp_file gives a random name and trap-based cleanup.
   if ! egomat_temp_file "$dir" conv "$fmt"; then
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$out"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
     log_error "cannot create temporary file for: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
@@ -314,19 +320,19 @@ convert_one() {
 
   if ! rt_convert "$src" "$tmp" "$fmt" || [ ! -s "$tmp" ]; then
     egomat_remove_temp "$tmp"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$out"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
     log_error "could not convert: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
   if ! mv -f -- "$tmp" "$out"; then
     egomat_remove_temp "$tmp"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$out"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
     log_error "cannot write: $out"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
-  [ "$claimed" -eq 1 ] && egomat_forget_temp "$out"
+  [ "$claimed" -eq 1 ] && egomat_forget_claim "$out"
 
   after=$(fsize "$out")
   track_sizes "$before" "$after"
@@ -433,7 +439,8 @@ cmd_convert() {
   fi
   if [ -n "$OPT_QUALITY" ]; then
     case $OPT_QUALITY in
-      *[!0-9]*) die "convert: quality must be a number between 1 and 100" ;;
+      *[!0-9]*|'')  die "convert: quality must be a number between 1 and 100" ;;
+      ??????*)      die "convert: quality must be a number between 1 and 100" ;;
     esac
     if [ "$OPT_QUALITY" -lt 1 ] || [ "$OPT_QUALITY" -gt 100 ]; then
       die "convert: quality must be between 1 and 100"
@@ -516,6 +523,10 @@ cmd_resize() {
         shift ;;
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
+      --)
+        shift
+        while [ $# -gt 0 ]; do files+=("$1"); shift; done
+        ;;
       -*) die "resize: unknown option: $1" ;;
       *)  files+=("$1"); shift ;;
     esac
@@ -543,6 +554,15 @@ cmd_resize() {
     OPT_FORMAT=$(norm_format "$(file_ext "$f")")
     if [ -z "$OPT_FORMAT" ]; then
       log_error "cannot tell the format of $f"
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      rc=1
+      continue
+    fi
+    # Resize writes the source format back out, so the source name must
+    # be a known image name; anything else (a stray .exe, .txt, ...) must
+    # not be echoed into a new file of that name.
+    if ! is_image_name "$f"; then
+      log_error "cannot resize '$f': not a recognized image name"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       rc=1
       continue

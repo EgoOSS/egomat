@@ -27,7 +27,18 @@ type job struct {
 
 var geometryRe = regexp.MustCompile(`^[0-9xX!<>%^]+$`)
 
-func validGeometry(g string) bool { return geometryRe.MatchString(g) }
+// validGeometry mirrors the CLI's check_geometry: only geometry
+// characters, at least one digit, and bounded in length, so nonsense
+// never reaches the backends.
+func validGeometry(g string) bool {
+	if len(g) == 0 || len(g) > 32 {
+		return false
+	}
+	if !geometryRe.MatchString(g) {
+		return false
+	}
+	return strings.ContainsAny(g, "0123456789")
+}
 
 func defaultQuality(format string) float64 {
 	// Match the defaults documented for the CLI backends.
@@ -114,8 +125,8 @@ func (j *job) args() []string {
 		return append(args, append([]string{"--"}, j.files...)...)
 	case "resize":
 		// resize takes GEOMETRY first and only accepts "--" directly after
-		// it; the GUI always supplies absolute file names, so no "--" is
-		// needed before the file list.
+		// it; the "--" before the file list keeps any file name from being
+		// parsed as an option.
 		args := []string{"resize", j.geometry}
 		if j.outDir != "" {
 			args = append(args, "-o", j.outDir)
@@ -123,7 +134,7 @@ func (j *job) args() []string {
 		if j.suffix != "" {
 			args = append(args, "-s", j.suffix)
 		}
-		return append(args, j.files...)
+		return append(args, append([]string{"--"}, j.files...)...)
 	default:
 		return nil
 	}

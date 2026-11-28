@@ -276,13 +276,37 @@ check "empty --level value is refused" bash -c \
   "! '$EGOMAT' optimize --level= '$conf/photo.png' >/dev/null 2>&1"
 
 # A suffix becomes part of the output name; a "/" in it would turn the
-# name into a path and write outside the intended directory.
+# name into a path and write outside the intended directory, and control
+# characters would garble logs and dialogs.
 check "convert refuses a suffix containing /" bash -c \
   "! '$EGOMAT' convert -f webp --suffix 'a/b' '$conf/photo.png' >/dev/null 2>&1"
 check "optimize refuses a suffix containing /" bash -c \
   "! '$EGOMAT' optimize -l light --suffix 'a/b' '$conf/photo.png' >/dev/null 2>&1"
 check "resize refuses a suffix containing /" bash -c \
   "! '$EGOMAT' resize 200 --suffix 'a/b' '$conf/photo.png' >/dev/null 2>&1"
+check "convert refuses a suffix with a newline" bash -c \
+  "! '$EGOMAT' convert -f webp --suffix \$(printf 'bad\\nname') '$conf/photo.png' >/dev/null 2>&1"
+check "optimize refuses a suffix with a control character" bash -c \
+  "! '$EGOMAT' optimize -l light --suffix \$(printf 'bad\\tname') '$conf/photo.png' >/dev/null 2>&1"
+
+# A size is handed to the backends verbatim, so it must look like a size:
+# at least one digit, only geometry characters, and bounded in length.
+check "geometry without a digit is refused" bash -c \
+  "! '$EGOMAT' resize '!!!' '$conf/photo.png' >/dev/null 2>&1"
+check "overlong geometry is refused" bash -c \
+  "! '$EGOMAT' resize \$(printf '9%.0s' {1..300}) '$conf/photo.png' >/dev/null 2>&1"
+check "quality with too many digits is refused" bash -c \
+  "! '$EGOMAT' convert -f webp --quality \$(printf '9%.0s' {1..40}) '$conf/photo.png' >/dev/null 2>&1"
+
+# resize writes the source format back out; a non-image name must not be
+# echoed into a new file of that name.
+check "resize refuses a non-image file name" bash -c \
+  "cp '$conf/photo.png' '$conf/odd.exe' &&
+   ! '$EGOMAT' resize 100 '$conf/odd.exe' >/dev/null 2>&1 &&
+   ! test -e '$conf/odd-resized.exe'"
+check "resize accepts -- after the options" bash -c \
+  "'$EGOMAT' resize 100 -o '$conf/rout' -- '$conf/photo.png' >/dev/null 2>&1 &&
+   test -s '$conf/rout/photo-resized.png'"
 
 # The global --ui selector only accepts its documented values.
 check "unknown --ui value is refused" bash -c \
@@ -390,6 +414,24 @@ check "recursive walk ignores hidden entries" bash -c \
   "! test -e '$TMP/tree-out4/.h.webp' && ! test -e '$TMP/tree-out4/h.webp'"
 check "recursive walk does not follow directory symlinks" bash -c \
   "! test -e '$TMP/tree-out4/escape.webp'"
+
+# A wildcard character in a file name must not be handed to ImageMagick 6
+# unguarded (it would expand the name itself), and the temporary link
+# used instead must resolve from a subdirectory too.
+check "info reads pixels for a bracketed name in a subdirectory" bash -c \
+  "'$EGOMAT' info '$tree/sub/with space [x].png' | grep -q 'pixels : 640 480'"
+check "convert handles a bracketed name in a subdirectory" bash -c \
+  "'$EGOMAT' convert -f webp -o '$TMP/brackets' '$tree/sub/with space [x].png' >/dev/null 2>&1 &&
+   test -s '$TMP/brackets/with space [x].webp'"
+check "optimize handles a bracketed name in a subdirectory" bash -c \
+  "'$EGOMAT' optimize -l light --force -o '$TMP/brackets-opt' '$tree/sub/with space [x].png' >/dev/null 2>&1 &&
+   test -s '$TMP/brackets-opt/with space [x].png'"
+
+# find must not mistake a directory name for the start of an expression.
+check "recursive convert walks a find-expression directory name" bash -c \
+  "mkdir -p '$TMP/paren/(' && cp '$TMP/photo.png' '$TMP/paren/(/p.png' &&
+   '$EGOMAT' convert -f webp --recursive -o '$TMP/paren-out' '$TMP/paren/(' >/dev/null 2>&1 &&
+   test -s '$TMP/paren-out/p.webp'"
 
 # --- odd file names ---------------------------------------------------------
 # Relative names that begin with a dash must not be parsed as options by the

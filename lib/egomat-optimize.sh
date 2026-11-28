@@ -28,6 +28,36 @@ norm_level() {
 EGOMAT_TEMP_FILES=()
 EGOMAT_TEMP_PATH=""
 
+# Claimed output names: empty placeholders that reserve an output path
+# before a slow conversion (see claim_path). They are tracked apart from
+# real temporaries so the exit traps can tell them apart — a placeholder
+# is removed only while it is still empty. Once the real output has been
+# moved in, a signal arriving before the claim is forgotten must not
+# delete the finished file.
+EGOMAT_CLAIMED_FILES=()
+
+egomat_claim() {
+  EGOMAT_CLAIMED_FILES+=("$1")
+}
+
+egomat_forget_claim() {
+  local remove=$1 path
+  local -a keep=()
+  for path in "${EGOMAT_CLAIMED_FILES[@]}"; do
+    [ "$path" = "$remove" ] || keep+=("$path")
+  done
+  EGOMAT_CLAIMED_FILES=("${keep[@]}")
+}
+
+egomat_remove_claim() {
+  local path=$1
+  if rm -f -- "$path"; then
+    egomat_forget_claim "$path"
+  else
+    return 1
+  fi
+}
+
 egomat_temp_file() {
   local dir=$1 tag=$2 suffix=${3-} template
   case $dir in -*) dir=./$dir ;; esac
@@ -44,6 +74,11 @@ egomat_cleanup_temps() {
   local path
   for path in "${EGOMAT_TEMP_FILES[@]}"; do
     rm -f -- "$path"
+  done
+  for path in "${EGOMAT_CLAIMED_FILES[@]}"; do
+    # An empty file is still just the placeholder; anything else is a
+    # finished output this run never got around to unregistering.
+    [ -s "$path" ] || rm -f -- "$path"
   done
 }
 
@@ -69,30 +104,34 @@ egomat_remove_temp() {
 # names on its own, so a file literally named photo[1].jpg can silently
 # read photo1.jpg instead — the wrong pixels, and with --delete-source the
 # deletion of the real file. IM 7 dropped that behaviour, but the IM 6
-# backend stays supported. Set the variable named by $1 to a
-# wildcard-free path for IM to read: a temporary symlink when the path in
-# $2 contains wildcard characters, the path unchanged otherwise. Runs in
-# the calling shell on purpose: a command substitution would register the
-# temporary in a subshell's own EGOMAT_TEMP_FILES copy, which the exit
-# traps of the main shell never see. Requires the traps to be installed.
+# backend stays supported. Set EGOMAT_IM_SOURCE to a wildcard-free path
+# for IM to read: a temporary symlink when the path in $1 contains
+# wildcard characters, the path unchanged otherwise. The link target is
+# absolute, because the link lives in the source directory and a relative
+# target would resolve against that directory instead of the working
+# directory. Runs in the calling shell on purpose: a command substitution
+# would register the temporary in a subshell's own EGOMAT_TEMP_FILES copy,
+# which the exit traps of the main shell never see. Requires the traps to
+# be installed.
 im_safe_source() {
-  local var=$1 src=$2 dir
+  local src=$1 dir target
+  EGOMAT_IM_SOURCE=$src
   case $src in
     *[?*]*|*'['*|*']'*) ;;
-    *) printf -v "$var" '%s' "$src"; return 0 ;;
+    *) return 0 ;;
   esac
   dir=$(dirname_of "$src")
   case $dir in *[?*]*|*'['*|*']'*) dir=. ;; esac
-  if ! egomat_temp_file "$dir" imsrc; then
-    printf -v "$var" '%s' "$src"
-    return 0
-  fi
+  egomat_temp_file "$dir" imsrc || return 0
+  case $src in
+    /*) target=$src ;;
+    *)  target=$PWD/$src ;;
+  esac
   if rm -f -- "$EGOMAT_TEMP_PATH" &&
-     ln -s -- "$src" "$EGOMAT_TEMP_PATH" 2>/dev/null; then
-    printf -v "$var" '%s' "$EGOMAT_TEMP_PATH"
+     ln -s -- "$target" "$EGOMAT_TEMP_PATH" 2>/dev/null; then
+    EGOMAT_IM_SOURCE=$EGOMAT_TEMP_PATH
   else
     egomat_forget_temp "$EGOMAT_TEMP_PATH"
-    printf -v "$var" '%s' "$src"
   fi
   return 0
 }
@@ -115,7 +154,8 @@ image_format() {
 image_readable() {
   local f=$1 ext=${2-} m dims input
   f=$(safe_path "$f")
-  im_safe_source f "$f"
+  im_safe_source "$f"
+  f=$EGOMAT_IM_SOURCE
   input=$f
   [ -z "$ext" ] || input="$(image_format "$ext"):$f"
   if m=$(detect_magick); then
@@ -466,7 +506,7 @@ optimize_one() {
     while :; do
       if claim_path "$target"; then
         claimed=1
-        EGOMAT_TEMP_FILES+=("$target")
+        egomat_claim "$target"
         break
       fi
       if [ -e "$target" ] || [ -L "$target" ]; then
@@ -505,7 +545,7 @@ optimize_one() {
   after=$(fsize "$work")
   if [ "$after" -eq 0 ]; then
     egomat_remove_temp "$work"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$target"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     log_error "optimization produced an empty file: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
@@ -513,7 +553,7 @@ optimize_one() {
 
   if [ "$after" -ge "$before" ] && [ "$OPT_FORCE" -ne 1 ]; then
     egomat_remove_temp "$work"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$target"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     if [ "$target" = "$src" ]; then
       log_info "$(basename -- "$src") is already optimal ($(human "$before"))"
     else
@@ -525,7 +565,7 @@ optimize_one() {
 
   if ! image_readable "$work" "$ext"; then
     egomat_remove_temp "$work"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$target"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     log_error "cannot verify optimized image is readable: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
@@ -533,19 +573,19 @@ optimize_one() {
 
   if [ "$OPT_BACKUP" -eq 1 ] && ! backup_of "$src"; then
     egomat_remove_temp "$work"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$target"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
   if ! mv -f -- "$work" "$target"; then
     egomat_remove_temp "$work"
-    [ "$claimed" -eq 1 ] && egomat_remove_temp "$target"
+    [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     log_error "cannot write: $target"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
   egomat_forget_temp "$work"
-  [ "$claimed" -eq 1 ] && egomat_forget_temp "$target"
+  [ "$claimed" -eq 1 ] && egomat_forget_claim "$target"
   track_sizes "$before" "$after"
   EGOMAT_OPTIMIZED=$((EGOMAT_OPTIMIZED + 1))
   if [ "$target" = "$src" ]; then

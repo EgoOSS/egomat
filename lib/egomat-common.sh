@@ -47,12 +47,13 @@ have() {
 }
 
 # Prefix "./" to a path that an external tool could otherwise parse as an
-# option (ffprobe, pngquant, gifsicle, svgo, ...). Every backend accepts
-# the prefixed form unchanged.
+# option (ffprobe, pngquant, gifsicle, svgo, ...) or, for find, as the start
+# of an expression ("(", "!", ")"). Every backend accepts the prefixed
+# form unchanged.
 safe_path() {
   case $1 in
-    -*) printf './%s\n' "$1" ;;
-    *)  printf '%s\n' "$1" ;;
+    -*|!*|\(*|\)*) printf './%s\n' "$1" ;;
+    *)             printf '%s\n' "$1" ;;
   esac
 }
 
@@ -181,11 +182,12 @@ norm_conflict() {
 }
 
 # A --suffix becomes part of the output file name, so a "/" in it would
-# turn the name into a path and write outside the intended directory.
+# turn the name into a path and write outside the intended directory, and
+# control characters would garble log and dialog output.
 suffix_is_safe() {
   case $1 in
-    */*) return 1 ;;
-    *)   return 0 ;;
+    */*|*[[:cntrl:]]*) return 1 ;;
+    *)                 return 0 ;;
   esac
 }
 
@@ -294,8 +296,8 @@ read_file_list() {
 
 # Handle the --files-from/--files-from0 options for the command in $1:
 # $2 is the option word, $3 its value. The listed paths are appended to
-# the caller's files array (bash dynamic scoping, like im_safe_source
-# sets its caller's variable).
+# the caller's files array (bash dynamic scoping, like the OPT_* variables
+# read by convert_one).
 take_file_list() {
   local cmd=$1 opt=$2 src=$3 delim
   case $opt in

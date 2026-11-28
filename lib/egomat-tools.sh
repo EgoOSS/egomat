@@ -39,7 +39,8 @@ im() {
 img_dims() {
   local f=$1 m out=""
   f=$(safe_path "$f")
-  im_safe_source f "$f"
+  im_safe_source "$f"
+  f=$EGOMAT_IM_SOURCE
   if m=$(detect_magick); then
     if [ "$m" = magick ]; then
       out=$(magick identify -format '%w %h' "$f" 2>/dev/null)
