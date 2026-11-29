@@ -670,8 +670,8 @@ check "bash completion suggests --fail-fast" bash -c "
 
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the
-# converted/optimized/unchanged/skipped/failed counts with saved bytes
-# and percentage savings; --quiet suppresses it entirely.
+# converted/optimized/already optimal/not smaller/skipped/failed counts
+# with saved bytes and percentage savings; --quiet suppresses it entirely.
 sum="$TMP/summary"
 mkdir -p -- "$sum/in"
 cp -- "$TMP/photo.png" "$sum/in/a.png"
@@ -694,8 +694,10 @@ for tool in oxipng optipng zopflipng pngquant; do
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$sumfake/$tool"
   chmod +x "$sumfake/$tool"
 done
-check "not-smaller optimize counts as unchanged" bash -c \
-  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) unchanged' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "not-smaller optimize copy counts as not smaller" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) not smaller' '$sum/logopt.txt' && ! grep -q 'file(s) already optimal' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "in-place not-smaller optimize counts as already optimal" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/e.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light '$sum/in/e.png' >'$sum/logopt3.txt' 2>&1; grep -q '1 file(s) already optimal' '$sum/logopt3.txt' && ! grep -q 'file(s) not smaller' '$sum/logopt3.txt' && ! grep -q 'file(s) optimized' '$sum/logopt3.txt'"
 check "forced same-size optimize lists its output" bash -c \
   "cp '$TMP/photo.png' '$sum/in/d.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light --force -o '$sum/optout2' '$sum/in/d.png' >'$sum/logopt2.txt' 2>&1; grep -q 'same size' '$sum/logopt2.txt' && grep -q '^outputs:$' '$sum/logopt2.txt'"
 # Enlarging a tiny image must report growth, not savings.
@@ -1073,6 +1075,68 @@ check "bash completion lists --no-completions for install" bash -c \
    COMP_WORDS=(egomat install --no-c); COMP_CWORD=2
    _egomat_complete
    [[ \" \${COMPREPLY[*]} \" == *--no-completions* ]]"
+
+# --- exit codes ------------------------------------------------------------
+# Documented in README.md and "egomat help"; scripts rely on them:
+# 0 success, 1 complete failure, 2 invalid usage, 3 partial failure,
+# 4 missing dependency, 128+signal interrupted.
+ec="$TMP/exitcodes"
+mkdir -p -- "$ec/out"
+cp -- "$TMP/photo.png" "$ec/good.png"
+printf 'this is not an image\n' >"$ec/bad.png"
+cp -- "$ec/bad.png" "$ec/bad2.png"
+
+check "exit 0 on success" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ec/out' '$ec/good.png' >/dev/null 2>&1"
+check "exit 2 when no command is given" bash -c \
+  "'$EGOMAT' >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "exit 2 on an unknown command" bash -c \
+  "'$EGOMAT' bogus-command >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "exit 2 on an unknown option" bash -c \
+  "'$EGOMAT' convert --bogus >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "exit 2 when no input files are given" bash -c \
+  "'$EGOMAT' convert -f webp >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "exit 2 on an unreadable file list" bash -c \
+  "'$EGOMAT' convert -f webp --files-from '$ec/missing.txt' '$ec/good.png' >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "exit 3 when some inputs fail and others succeed" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ec/out' '$ec/good.png' '$ec/bad.png' >/dev/null 2>&1; [ \$? -eq 3 ]"
+check "exit 1 when every input fails" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ec/out' '$ec/bad.png' '$ec/bad2.png' >/dev/null 2>&1; [ \$? -eq 1 ]"
+check "help documents the exit codes" bash -c \
+  "'$EGOMAT' help | grep -q 'Exit status'"
+check "README documents the exit codes" bash -c \
+  "grep -q '### Exit codes' '$ROOT/README.md'"
+
+# A minimal PATH with none of the image optimizers: optimize must refuse
+# the batch before it starts and report the missing dependency as exit 4.
+DEPSBIN="$TMP/depsbin"
+mkdir -p -- "$DEPSBIN"
+for tool in bash sh date dirname readlink tr sed awk mktemp rm mkdir mv cp \
+            cat chmod cmp sort find grep head tail stat wc uname sleep touch; do
+  _p=$(command -v "$tool" 2>/dev/null) && ln -s -- "$_p" "$DEPSBIN/$tool"
+done
+unset _p
+check "exit 4 when no image optimizer is installed" bash -c \
+  "PATH='$DEPSBIN' '$EGOMAT' optimize '$ec/good.png' >/dev/null 2>&1; [ \$? -eq 4 ]"
+
+# Interruption: a converter that hangs lets us signal the whole batch. A
+# background job of a shell without job control inherits SIGINT as ignored
+# (POSIX), so the batch is started with job control on: it gets its own
+# process group and normal signal handling. The signal exits follow
+# 128+SIG (130 for SIGINT).
+SLOWBIN="$TMP/slowbin"
+mkdir -p -- "$SLOWBIN"
+printf '#!/usr/bin/env bash\nsleep 30\n' >"$SLOWBIN/magick"
+chmod +x "$SLOWBIN/magick"
+check "interrupted batch exits 130" bash -c "
+  set -m
+  PATH='$SLOWBIN:$PATH' '$EGOMAT' convert -f webp -o '$ec/out' '$ec/good.png' >/dev/null 2>&1 &
+  pid=\$!
+  set +m
+  sleep 1
+  kill -INT -- -\$pid 2>/dev/null
+  wait \$pid
+  [ \$? -eq 130 ]"
 
 echo
 if [ "$fails" -eq 0 ]; then

@@ -700,10 +700,11 @@ optimize_one() {
     [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     if [ "$target" = "$src" ]; then
       log_info "$(basename -- "$src") is already optimal ($(human "$before"))"
+      EGOMAT_ALREADY_OPTIMAL=$((EGOMAT_ALREADY_OPTIMAL + 1))
     else
-      log_info "$(basename -- "$src") was not written (result is not smaller)"
+      log_info "$(basename -- "$src") not smaller (no file written)"
+      EGOMAT_NOT_SMALLER=$((EGOMAT_NOT_SMALLER + 1))
     fi
-    EGOMAT_UNCHANGED=$((EGOMAT_UNCHANGED + 1))
     return 0
   fi
 
@@ -777,25 +778,25 @@ cmd_optimize() {
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list optimize "$1" "$2"; shift 2 ;;
       --files-from=*|--files-from0=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list optimize "${1%%=*}" "${1#*=}"; shift ;;
       -l|--level)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_LEVEL=$(norm_level "$2"); shift 2 ;;
       --level=*)
-        [ -n "${1#*=}" ] || die "option --level needs a value"
+        [ -n "${1#*=}" ] || die_usage "option --level needs a value"
         OPT_LEVEL=$(norm_level "${1#*=}"); shift ;;
       -o|--outdir|--output-dir)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_OUTDIR=$2; shift 2 ;;
       --outdir=*|--output-dir=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         OPT_OUTDIR=${1#*=}; shift ;;
       -s|--suffix)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         OPT_SUFFIX=$2; shift 2 ;;
       --suffix=*)
         OPT_SUFFIX=${1#*=}; shift ;;
@@ -806,48 +807,51 @@ cmd_optimize() {
       --recursive) OPT_RECURSIVE=1; shift ;;
       --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
       --on-conflict)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         OPT_CONFLICT=$(norm_conflict "$2") ||
-          die "optimize: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "optimize: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift 2 ;;
       --on-conflict=*)
         OPT_CONFLICT=$(norm_conflict "${1#*=}") ||
-          die "optimize: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "optimize: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift ;;
       --dry-run) EGOMAT_DRY_RUN=1; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
         ;;
-      -*) die "optimize: unknown option: $1" ;;
+      -*) die_usage "optimize: unknown option: $1" ;;
       *)  files+=("$1"); shift ;;
     esac
   done
 
   [ -n "$OPT_LEVEL" ] ||
-    die "optimize: --level must be one of: light, balanced, aggressive"
-  [ ${#files[@]} -gt 0 ] || die "optimize: no input files"
+    die_usage "optimize: --level must be one of: light, balanced, aggressive"
+  [ ${#files[@]} -gt 0 ] || die_usage "optimize: no input files"
   if [ -n "$OPT_SUFFIX" ]; then
-    suffix_is_safe "$OPT_SUFFIX" || die "optimize: --suffix must not contain '/'"
+    suffix_is_safe "$OPT_SUFFIX" || die_usage "optimize: --suffix must not contain '/'"
   fi
   if [ "$OPT_CONFLICT" = ask ] && ! conflict_ask_available; then
-    die "optimize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
+    die_usage "optimize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
   fi
 
   optimizer_available ||
-    die "optimize: no image optimizer found. Install one of oxipng, optipng, pngquant, jpegoptim, gifsicle, svgo, cwebp/webpmux or ImageMagick."
+    die_dependency "optimize: no image optimizer found. Install one of oxipng, optipng, pngquant, jpegoptim, gifsicle, svgo, cwebp/webpmux or ImageMagick."
   expand_inputs optimize "${files[@]}"
 
-  local f rc=0
+  local f rc=0 ok=0 failed=0
   egomat_install_temp_traps
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
-    if ! optimize_one "$f"; then
-      rc=1
+    if optimize_one "$f"; then
+      ok=$((ok + 1))
+    else
+      failed=$((failed + 1))
       egomat_fail_fast_stop optimize && break
     fi
   done
+  rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }

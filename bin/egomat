@@ -65,7 +65,7 @@ for _lib in common tools ui convert optimize menu; do
   if [ ! -f "$EGOMAT_LIBDIR/egomat-$_lib.sh" ] ||
      [ ! -r "$EGOMAT_LIBDIR/egomat-$_lib.sh" ]; then
     printf 'egomat: error: missing library: %s\n' "$EGOMAT_LIBDIR/egomat-$_lib.sh" >&2
-    exit 1
+    exit 4  # missing dependency: the installation is incomplete
   fi
   # shellcheck source=/dev/null
   . "$EGOMAT_LIBDIR/egomat-$_lib.sh"
@@ -135,7 +135,7 @@ case $cmd in
     ;;
   '')
     usage
-    exit 1
+    exit 2  # invalid usage: no command given
     ;;
   *)
     log_error "unknown command: $cmd"
