@@ -148,9 +148,13 @@ command synopsis and option list, `egomat help COMMAND` (for example
 (for example `egomat convert --help`) for a command's options and examples.
 
 Batches of more than one file prefix each per-file message with its position
-(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
-and the closing summary adds the elapsed time for runs that take a second or
-more.
+(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are.
+The closing summary lists every written output path and the
+converted/optimized/unchanged/skipped/failed counts with saved bytes and
+percentage savings (for example `2 file(s) converted, 3.8 KiB saved (46%)`
+followed by an `outputs:` list), and adds the elapsed time for runs that take
+a second or more. Optimization candidates that are not smaller are reported
+as `unchanged`, not as `optimized`.
 
 ### Shell completions
 
@@ -297,7 +301,8 @@ an output copy, only when the candidate is nonempty, readable as an image, and
 smaller than the input. `--force` bypasses only the smaller-file check: the
 candidate still must be readable. Without `--force`, a result that is equal in
 size or larger is discarded and the source stays unchanged; with `--outdir` or
-`--suffix`, no output file is written in that case. When an output copy's name
+`--suffix`, no output file is written in that case. Discarded candidates
+are counted as `unchanged`, not `optimized`, in the final summary. When an output copy's name
 already exists, `--on-conflict` applies as it does for `convert` (rename by
 default). `--dry-run` previews the
 plan — target name, level, whether the source would be replaced only if

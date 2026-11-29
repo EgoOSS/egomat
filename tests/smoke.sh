@@ -668,6 +668,41 @@ check "bash completion suggests --fail-fast" bash -c "
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--fail-fast* ]]"
 
+# --- final batch summary -----------------------------------------------------
+# The closing summary lists every written output path and the
+# converted/optimized/unchanged/skipped/failed counts with saved bytes
+# and percentage savings; --quiet suppresses it entirely.
+sum="$TMP/summary"
+mkdir -p -- "$sum/in"
+cp -- "$TMP/photo.png" "$sum/in/a.png"
+cp -- "$TMP/photo.png" "$sum/in/b.png"
+check "summary lists output paths" bash -c \
+  "'$EGOMAT' convert -f webp -o '$sum/out' '$sum/in/a.png' '$sum/in/b.png' >'$sum/log.txt' 2>&1; grep -q '^outputs:$' '$sum/log.txt' && grep -q 'a.webp' '$sum/log.txt' && grep -q 'b.webp' '$sum/log.txt'"
+check "summary shows percentage savings" bash -c \
+  "grep -Eq 'saved \\([0-9]+%\\)' '$sum/log.txt'"
+check "summary counts converted files" bash -c \
+  "grep -q '2 file(s) converted' '$sum/log.txt'"
+check "quiet suppresses the summary and outputs" bash -c \
+  "'$EGOMAT' --quiet convert -f webp -o '$sum/outq' '$sum/in/a.png' >'$sum/logq.txt' 2>&1; ! grep -q 'outputs:' '$sum/logq.txt' && test -s '$sum/outq/a.webp'"
+check "summary counts failures with outputs" bash -c \
+  "printf '%s\\n' '$sum/in/a.png' '$sum/in/missing.png' >'$sum/mixed.txt' && '$EGOMAT' convert -f webp --files-from '$sum/mixed.txt' -o '$sum/outmix' >'$sum/logmix.txt' 2>&1; grep -q '1 file(s) failed' '$sum/logmix.txt' && grep -q '1 file(s) converted' '$sum/logmix.txt' && grep -q '^outputs:$' '$sum/logmix.txt'"
+# No-op PNG optimizers so an optimize candidate deterministically stays
+# the same size, whatever PNG tools happen to be installed.
+sumfake="$sum/fakebin"
+mkdir -p -- "$sumfake"
+for tool in oxipng optipng zopflipng pngquant; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$sumfake/$tool"
+  chmod +x "$sumfake/$tool"
+done
+check "not-smaller optimize counts as unchanged" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) unchanged' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "forced same-size optimize lists its output" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/d.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light --force -o '$sum/optout2' '$sum/in/d.png' >'$sum/logopt2.txt' 2>&1; grep -q 'same size' '$sum/logopt2.txt' && grep -q '^outputs:$' '$sum/logopt2.txt'"
+# Enlarging a tiny image must report growth, not savings.
+"$IM" -size 10x10 xc:black "$sum/in/tiny.jpg" 2>/dev/null
+check "summary reports growth when outputs are larger" bash -c \
+  "'$EGOMAT' resize 2000 -o '$sum/outbig' '$sum/in/tiny.jpg' >'$sum/logbig.txt' 2>&1; grep -q 'larger' '$sum/logbig.txt'"
+
 # --- optimisation ----------------------------------------------------------
 # grep without -q reads the whole stream; -q exits on the first match,
 # the producer then dies of SIGPIPE, and "set -o pipefail" would make the
