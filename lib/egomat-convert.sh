@@ -171,6 +171,7 @@ rt_try_specialist() {
       esac
       [ "$q" -lt 1 ] && q=1
       [ "$q" -gt 100 ] && q=100
+      q=$((10#$q))                 # canonical base-10 for arithmetic
       _detect_avifenc_caps
       case $_EGOMAT_AVIFENC_CAPS in
         *:qcolor:*)
@@ -225,6 +226,7 @@ rt_try_ffmpeg() {
   case $fmt in
     jpg)
       q=${OPT_QUALITY:-88}
+      q=$((10#$q))                 # canonical base-10 for arithmetic
       qv=$((31 - (q * 29 / 100)))
       [ "$qv" -lt 2 ] && qv=2
       [ "$qv" -gt 31 ] && qv=31
@@ -592,6 +594,9 @@ cmd_convert() {
     if [ "$OPT_QUALITY" -lt 1 ] || [ "$OPT_QUALITY" -gt 100 ]; then
       die "convert: quality must be between 1 and 100"
     fi
+    # canonical base-10: a leading-zero value (e.g. 08) must not be read as
+    # octal by arithmetic expansion downstream
+    OPT_QUALITY=$((10#$OPT_QUALITY))
   fi
   case $OPT_FORMAT in
     png|gif|bmp|tiff|ico)
@@ -708,6 +713,7 @@ cmd_resize() {
     if [ "$quality" -lt 1 ] || [ "$quality" -gt 100 ]; then
       die "resize: quality must be between 1 and 100"
     fi
+    quality=$((10#$quality))   # canonical base-10, no octal surprises
   fi
   if [ "$conflict" = ask ] && ! conflict_ask_available; then
     die "resize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"

@@ -298,6 +298,10 @@ check "overlong geometry is refused" bash -c \
 check "quality with too many digits is refused" bash -c \
   "! '$EGOMAT' convert -f webp --quality \$(printf '9%.0s' {1..40}) '$conf/photo.png' >/dev/null 2>&1"
 
+check "leading-zero quality is not read as octal" bash -c \
+  "'$EGOMAT' convert -f webp -q 08 -o '$conf/lz' '$conf/photo.png' >/dev/null 2>&1 &&
+   test -s '$conf/lz/photo.webp'"
+
 # resize writes the source format back out; a non-image name must not be
 # echoed into a new file of that name.
 check "resize refuses a non-image file name" bash -c \
@@ -370,6 +374,14 @@ cp -- "$TMP/photo.png" "$escname"
 check "log output drops control characters" bash -c \
   "'$EGOMAT' convert -f webp -o '$untrusted/out4' '$escname' >'$untrusted/log.txt' 2>&1;
    tr -d '\\033' <'$untrusted/log.txt' | cmp -s - '$untrusted/log.txt'"
+
+# UTF-8-encoded C1 controls (e.g. U+009B CSI, U+0085 NEL) are stripped too.
+c1name=$'c1\\xc2\\x9bname\\xc2\\x85.png'
+cp "$TMP/photo.png" "$untrusted/$c1name"
+check "log output drops C1 control characters" bash -c \
+  "'$EGOMAT' convert -f webp -o '$untrusted/out-c1' '$untrusted/$c1name' >'$untrusted/c1.log' 2>&1;
+   ! LC_ALL=C grep -q $'\\xc2\\x9b' '$untrusted/c1.log' &&
+   ! LC_ALL=C grep -q $'\\xc2\\x85' '$untrusted/c1.log'"
 
 # --- conversion ------------------------------------------------------------
 check "png -> webp" "$EGOMAT" convert -f webp "$TMP/photo.png"

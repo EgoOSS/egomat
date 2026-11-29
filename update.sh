@@ -83,11 +83,14 @@ if [ "$MODE" = system ] && [ "$(id -u)" -ne 0 ] && [ "$DRY" -eq 0 ] &&
   exit 1
 fi
 
+# Never run repository hooks, and silence pager config; a checkout's
+# .git/config must not be able to hook or paginate what update runs.
 run_git() {
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-    command sudo -H -u "$SUDO_USER" git -C "$ROOT" "$@"
+    command sudo -H -u "$SUDO_USER" git -C "$ROOT" \
+      -c core.hooksPath=/dev/null -c core.pager= --no-pager "$@"
   else
-    git -C "$ROOT" "$@"
+    git -C "$ROOT" -c core.hooksPath=/dev/null -c core.pager= --no-pager "$@"
   fi
 }
 

@@ -120,12 +120,33 @@ safe_path() {
   printf '%s\n' "$_sp"
 }
 
+# Remove a private per-run scratch directory created by egomat_work_dir.
+# Guard hard: only remove a non-empty, non-root, non-symlink directory whose
+# name matches our own "egomat-work.*" mktemp template; never follow links.
+egomat_rm_scratch() {
+  local d=${1-}
+  [ -n "$d" ] || return 0
+  [ "$d" != / ] || return 0
+  [ -L "$d" ] && return 0
+  [ -d "$d" ] || return 0
+  case $d in
+    */egomat-work.*) ;;
+    *) return 0 ;;
+  esac
+  rm -rf -- "$d"
+}
+
 # Print a string with the control characters removed. File names come from
 # the file system and end up in log lines, dry-run plans, and dialogs; a
 # name carrying escape sequences or newlines could otherwise rewrite the
 # terminal, hide text, or forge log lines.
 sanitize_display() {
-  printf '%s' "${1-}" | LC_ALL=C tr -d '\000-\037\177'
+  # Strip C0 controls and DEL, and also UTF-8-encoded C1 controls
+  # (U+0080-U+009F, i.e. C2 80-C2 9F) which a UTF-8 terminal would treat as
+  # escape/initiator bytes. Multi-byte UTF-8 in names is left intact.
+  printf '%s' "${1-}" |
+    LC_ALL=C tr -d '\000-\037\177' |
+    LC_ALL=C sed 's/\xc2[\x80-\x9f]//g'
 }
 
 # True when -h/--help appears before any "--" separator. The separator
@@ -277,7 +298,9 @@ safe_mv_file() {
 # cannot be created. Commands use this to reserve an output name before a
 # slow conversion; the real write replaces the placeholder afterwards.
 claim_path() {
-  ( set -o noclobber; : > "$1" ) 2>/dev/null
+  ( set -o noclobber; : > "$1" ) 2>/dev/null || return 1
+  # a reserved output name is private while it is being prepared
+  chmod 0600 -- "$1" 2>/dev/null || true
 }
 
 # ---------------------------------------------------------------------------

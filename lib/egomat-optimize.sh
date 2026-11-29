@@ -110,8 +110,8 @@ egomat_cleanup_temps() {
   for path in "${EGOMAT_TEMP_FILES[@]}"; do
     rm -f -- "$path"
   done
-  if [ -n "$EGOMAT_WORKDIR" ] && [ -d "$EGOMAT_WORKDIR" ]; then
-    rm -rf -- "$EGOMAT_WORKDIR"
+  if [ -n "$EGOMAT_WORKDIR" ]; then
+    egomat_rm_scratch "$EGOMAT_WORKDIR"
     EGOMAT_WORKDIR=""
   fi
   for path in "${EGOMAT_CLAIMED_FILES[@]}"; do

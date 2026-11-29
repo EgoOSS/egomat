@@ -131,16 +131,59 @@ VERSION=$(sed -n 's/^EGOMAT_VERSION="\([^"]*\)".*/\1/p' "$SRC/lib/egomat-common.
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-# Escape a value for sed replacement inside a plain/unexpanded string.
-esc() { printf '%s' "$1" | sed 's/[&|\\"]/\\&/g'; }
+# Escape a value for insertion. Values are inserted literally by
+# _render_subst (nothing is fed back through sed or glob expansion), so no
+# sed-style '&' / '|' / '\' escaping is needed here.
+esc() { printf '%s' "$1"; }
 
 # Escape a path for a double-quoted Exec= line in a .desktop/.nemo_action
-# file: "%" becomes "%%" so field codes are not expanded, plus sed/quote escapes.
-esc_desktop() { printf '%s' "$1" | sed 's/%/%%/g; s/[&|\\"]/\\&/g'; }
+# file: "%" becomes "%%" so field codes are not expanded, and shell-style
+# specials inside double quotes are backslash-escaped so a prefix cannot break
+# out of the quoted string or trigger expansion. Inserted literally.
+esc_desktop() {
+  local s=$1
+  s=${s//\/\\}     # backslash first
+  s=${s//\"/\\\"}  # double quote
+  s=${s//\`/\\\`}  # backtick
+  s=${s//\$/\\$}    # dollar (no command/variable expansion)
+  s=${s//%/%%}       # freedesktop field-code escape
+  printf '%s' "$s"
+}
 
 # Escape a path for a double-quoted bash string ("@EGOMAT@") in shell scripts:
-# "$" and "`" are escaped so "$(...)" or "`...`" in a prefix cannot execute.
-esc_shell() { printf '%s' "$1" | sed 's/[&|\\"$`]/\\&/g'; }
+# backslash, double quote, backtick and "$" are escaped so a prefix cannot
+# break out of the quotes or execute "$(...)" / "\`...\`" / "$name".
+esc_shell() {
+  local s=$1
+  s=${s//\/\\}     # backslash first
+  s=${s//\"/\\\"}
+  s=${s//\`/\\\`}
+  s=${s//\$/\\$}
+  printf '%s' "$s"
+}
+
+# _render_subst VAR KEY VALUE: replace every occurrence of KEY in VAR with
+# VALUE, literally. Unlike sed / \${var//k/v} replacement, '&', '\', '|' and
+# the like in VALUE are inserted verbatim.
+_render_subst() {
+  local -n __out=$1
+  local key=$2 val=$3 rest pre
+  rest=$__out
+  __out=
+  while :; do
+    case $rest in
+      *"$key"*)
+        pre=${rest%%"$key"*}
+        __out+=$pre$val
+        rest=${rest#*"$key"}
+        ;;
+      *)
+        __out+=$rest
+        return 0
+        ;;
+    esac
+  done
+}
 
 path_within() {
   local path=$1 root=$2
@@ -263,15 +306,20 @@ render() {
   case $src in
     */egomat-script.in) esc_fn=esc_shell ;;
   esac
-  local -a sedargs=(
-    -e "s|@EGOMAT@|$("$esc_fn" "$EGOMAT")|g"
-    -e "s|@EGOMAT_GUI@|$("$esc_fn" "$EGOMAT_GUI")|g"
-    -e "s|@LIBDIR@|$("$esc_fn" "$LIB")|g"
-    -e "s|@VERSION@|$(esc "$VERSION")|g"
-  )
+  # Read the template verbatim and substitute placeholders literally; nothing
+  # is re-scanned, so values containing '&', '\', '|', '$', backticks, quotes
+  # or '%' cannot break out or inject.
+  local content=""
+  IFS= read -r -d '' content < "$src" || true
+  local val
+  val=$("$esc_fn" "$EGOMAT");       _render_subst content @EGOMAT@ "$val"
+  val=$("$esc_fn" "$EGOMAT_GUI");   _render_subst content @EGOMAT_GUI@ "$val"
+  val=$("$esc_fn" "$LIB");          _render_subst content @LIBDIR@ "$val"
+  val=$(esc "$VERSION");            _render_subst content @VERSION@ "$val"
   local kv
   for kv in "$@"; do
-    sedargs+=(-e "s|@${kv%%=*}@|$(esc "${kv#*=}")|g")
+    val=$(esc "${kv#*=}")
+    _render_subst content "@${kv%%=*}@" "$val"
   done
   ensure_dir "$(dirname_of "$dst")" || return 1
   record_installed_file "$dst" || return 1
@@ -280,7 +328,7 @@ render() {
   # write outside the install tree.
   local tmp
   tmp=$(mktemp "$dst.XXXXXX") || return 1
-  if ! sed "${sedargs[@]}" -- "$src" >"$tmp"; then
+  if ! printf '%s' "$content" >"$tmp"; then
     rm -f -- "$tmp"
     return 1
   fi

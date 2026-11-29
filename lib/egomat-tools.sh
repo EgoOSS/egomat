@@ -67,8 +67,8 @@ img_dims() {
   local _had_wd=0 _dims=""
   [ -n "${EGOMAT_WORKDIR-}" ] && _had_wd=1
   img_dims_to _dims "$1"
-  if [ "$_had_wd" -eq 0 ] && [ -n "${EGOMAT_WORKDIR-}" ] && [ -d "$EGOMAT_WORKDIR" ]; then
-    rm -rf -- "$EGOMAT_WORKDIR"
+  if [ "$_had_wd" -eq 0 ] && [ -n "${EGOMAT_WORKDIR-}" ]; then
+    egomat_rm_scratch "$EGOMAT_WORKDIR"
     EGOMAT_WORKDIR=""
   fi
   printf '%s\n' "$_dims"
