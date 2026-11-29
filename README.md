@@ -135,7 +135,9 @@ egomat optimize -l balanced --backup -- photo.jpg
 egomat optimize -l aggressive --force -- photo.png
 egomat optimize -l light -o optimized -- photo.jpg
 egomat resize 1600 -- photo.jpg
+egomat resize 1600 -q 85 -- photo.jpg
 egomat info -- shot.png
+egomat info --recursive photos/
 egomat formats
 egomat assistant
 ```
@@ -144,6 +146,11 @@ Use `--` before file names that begin with `-`. Run `egomat help` for the full
 command synopsis and option list, `egomat help COMMAND` (for example
 `egomat help convert` or `egomat help optimize`) or `egomat COMMAND --help`
 (for example `egomat convert --help`) for a command's options and examples.
+
+Batches of more than one file prefix each per-file message with its position
+(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
+and the closing summary adds the elapsed time for runs that take a second or
+more.
 
 ### Shell completions
 
@@ -197,7 +204,9 @@ Removing metadata can remove ICC color profiles and change how an image appears
 in color-managed applications, even when its pixel data is unchanged.
 The conversion command accepts a quality value from 1 to 100 for lossy
 formats; the effect and defaults depend on the encoder. ImageMagick defaults
-to quality 88 for JPEG, 82 for WebP, and 60 for AVIF. Egomat tries the
+to quality 88 for JPEG, 82 for WebP, and 60 for AVIF. A quality value for a
+lossless target (PNG, GIF, BMP, TIFF, ICO) is reported as having no effect
+instead of being silently ignored. Egomat tries the
 available ImageMagick, format-specific, and FFmpeg backends, whose quality
 controls are not equivalent. A target can be listed even when this machine
 lacks a backend capable of producing it. If all applicable backends fail,
@@ -206,13 +215,17 @@ unchanged.
 
 ### Directory input
 
-`convert`, `optimize`, and `resize` accept directories as inputs when
+`convert`, `optimize`, `resize`, and `info` accept directories as inputs when
 `--recursive` is given. Each directory is walked, subdirectories included,
-and every image file inside is processed. Files whose names do not look
+and every image file inside is processed (for `info`, listed). Files whose
+names do not look
 like images (anything but PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and
 SVG) are skipped by default: they are counted and reported as skipped
 inputs in the final summary, separately from failures, so a folder of
-mixed content never turns into a wall of errors. Hidden files and
+mixed content never turns into a wall of errors. A directory that holds
+no image at all is reported (`no image files found`), and `info` prints a
+`N file(s), SIZE total` line when more than one file is listed. Hidden
+files and
 directories (names starting with a dot) are ignored, and symbolic links to
 directories are not followed. Without `--recursive`, a directory argument
 is an error before the batch starts.
@@ -249,7 +262,10 @@ is processed.
 
 Resize writes a new file in the source format, with `-resized` added to the
 name by default. `--outdir`, `--suffix`, and `--on-conflict` control the
-output; `--dry-run` previews the planned output name and geometry without
+output; `--quality` sets the re-encode quality (1–100) for lossy formats
+such as JPEG, WebP, and AVIF, and is reported as ineffective for lossless
+ones (PNG, GIF, BMP, TIFF, ICO); `--dry-run` previews the planned output
+name and geometry without
 writing. Geometry examples include:
 
 ```text

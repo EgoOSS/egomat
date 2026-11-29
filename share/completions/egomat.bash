@@ -85,9 +85,9 @@ _egomat_complete() {
       optimize)
         opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
       resize)
-        opts="-o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
+        opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
       info)
-        opts="--files-from --files-from0 -h --help" ;;
+        opts="--recursive --files-from --files-from0 --quiet --verbose -h --help" ;;
       install)
         opts="--user --system --prefix --no-kde --no-freedesktop --no-app --gui --no-gui -n --dry-run -h --help" ;;
       uninstall)

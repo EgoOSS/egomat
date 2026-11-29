@@ -474,12 +474,23 @@ cmd_convert() {
       die "convert: quality must be between 1 and 100"
     fi
   fi
+  case $OPT_FORMAT in
+    png|gif|bmp|tiff|ico)
+      # These targets are written losslessly (or with the backend's own
+      # knobs), so a requested quality would be silently ignored.
+      [ -n "$OPT_QUALITY" ] &&
+        log_warn "quality has no effect on $OPT_FORMAT output"
+      ;;
+  esac
   [ ${#files[@]} -gt 0 ] || die "convert: no input files"
   expand_inputs convert "${files[@]}"
   egomat_install_temp_traps
 
   local f rc=0
+  EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
+  EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
+    EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     convert_one "$f" || rc=1
   done
   finish "$rc"
@@ -518,7 +529,7 @@ cmd_resize() {
   # The suffix is parsed later; validate the parsed form below, after the
   # option loop, so both --suffix and --suffix= forms are covered.
 
-  local outdir="" suffix="-resized" conflict=rename
+  local outdir="" suffix="-resized" conflict=rename quality=""
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
@@ -537,6 +548,12 @@ cmd_resize() {
         suffix=$2; shift 2 ;;
       --suffix=*)
         suffix=${1#*=}; shift ;;
+      -q|--quality)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        quality=$2; shift 2 ;;
+      --quality=*)
+        [ -n "${1#*=}" ] || die "option --quality needs a value"
+        quality=${1#*=}; shift ;;
       --quiet)     EGOMAT_LOG_LEVEL=quiet; shift ;;
       --verbose)   EGOMAT_LOG_LEVEL=verbose; shift ;;
       --overwrite) conflict=overwrite; shift ;;
@@ -562,13 +579,22 @@ cmd_resize() {
   [ ${#files[@]} -gt 0 ] || die "resize: no input files"
   [ -z "$suffix" ] || suffix_is_safe "$suffix" ||
     die "resize: --suffix must not contain '/'"
+  if [ -n "$quality" ]; then
+    case $quality in
+      *[!0-9]*|'')  die "resize: quality must be a number between 1 and 100" ;;
+      ??????*)      die "resize: quality must be a number between 1 and 100" ;;
+    esac
+    if [ "$quality" -lt 1 ] || [ "$quality" -gt 100 ]; then
+      die "resize: quality must be between 1 and 100"
+    fi
+  fi
   expand_inputs resize "${files[@]}"
   if [ "$conflict" = ask ] && ! conflict_ask_available; then
     die "resize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
   fi
   egomat_install_temp_traps
 
-  OPT_QUALITY=""
+  OPT_QUALITY=$quality
   OPT_RESIZE=$geo
   OPT_OUTDIR=$outdir
   OPT_SUFFIX=$suffix
@@ -577,8 +603,11 @@ cmd_resize() {
   OPT_DELETE_SOURCE=0
   OPT_KIND=resize
 
-  local f rc=0
+  local f rc=0 lossless_q=0
+  EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
+  EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
+    EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     OPT_FORMAT=$(norm_format "$(file_ext "$f")")
     if [ -z "$OPT_FORMAT" ]; then
       log_error "cannot tell the format of $f"
@@ -595,8 +624,16 @@ cmd_resize() {
       rc=1
       continue
     fi
+    case $OPT_FORMAT in
+      png|gif|bmp|tiff|ico)
+        [ -n "$quality" ] && lossless_q=1
+        ;;
+    esac
     convert_one "$f" || rc=1
   done
+  if [ "$lossless_q" -eq 1 ]; then
+    log_warn "quality has no effect on png/gif/bmp/tiff/ico files in this batch"
+  fi
   finish "$rc"
 }
 
@@ -608,6 +645,7 @@ cmd_info() {
     usage_info
     return 0
   fi
+  OPT_RECURSIVE=0
   local -a files=()
   while [ $# -gt 0 ]; do
     case $1 in
@@ -617,6 +655,12 @@ cmd_info() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
         take_file_list info "${1%%=*}" "${1#*=}"; shift ;;
+      --recursive)
+        OPT_RECURSIVE=1; shift ;;
+      --quiet)
+        EGOMAT_LOG_LEVEL=quiet; shift ;;
+      --verbose)
+        EGOMAT_LOG_LEVEL=verbose; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
@@ -625,10 +669,11 @@ cmd_info() {
     esac
   done
   [ ${#files[@]} -gt 0 ] || die "info: no input files"
+  expand_inputs info "${files[@]}"
   # img_dims may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
-  local f dims fmt sz
-  for f in "${files[@]}"; do
+  local f dims fmt sz count=0 total=0
+  for f in "${EGOMAT_INPUT_FILES[@]}"; do
     if [ ! -f "$f" ]; then
       log_warn "not a file: $f"
       continue
@@ -640,5 +685,11 @@ cmd_info() {
     printf '  format : %s\n' "$(sanitize_display "${fmt:-unknown}")"
     printf '  pixels : %s\n' "$(sanitize_display "${dims:-unknown}")"
     printf '  size   : %s (%s)\n' "$sz" "$(human "$sz")"
+    count=$((count + 1))
+    total=$((total + sz))
   done
+  # The total goes to stderr so that stdout stays a plain per-file listing.
+  if [ "$count" -gt 1 ] && [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
+    log_info "$count file(s), $(human "$total") total"
+  fi
 }

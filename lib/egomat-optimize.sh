@@ -747,7 +747,10 @@ cmd_optimize() {
 
   local f rc=0
   egomat_install_temp_traps
+  EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
+  EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
+    EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     optimize_one "$f" || rc=1
   done
   finish "$rc"

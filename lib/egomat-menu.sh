@@ -62,6 +62,7 @@ Optimize options:
       --dry-run        show the plan and write nothing
 
 Resize options:
+  -q, --quality N      quality 1-100 for lossy re-encode (jpg, webp, avif)
   -o, --outdir DIR     write into DIR
   -s, --suffix SUFFIX  file-name suffix (default: -resized)
       --on-conflict P  what to do when the output file exists: rename
@@ -74,6 +75,15 @@ Resize options:
                        containing newlines)
       --dry-run        show the plan and write nothing
 
+Info options:
+      --recursive      accept directories; list the image files inside
+      --files-from F   read input paths from F, one per line ("-" reads
+                       standard input)
+      --files-from0 F  like --files-from, but NUL-delimited (for names
+                       containing newlines)
+      --quiet           print only errors
+      --verbose         print backend decisions and errors
+
 Menu actions (used by the desktop entries):
   convert FORMAT | optimize LEVEL | resize GEOMETRY | info
   The words "custom" (FORMAT), "ask" (LEVEL) and "ask" (GEOMETRY) open a
@@ -81,7 +91,10 @@ Menu actions (used by the desktop entries):
 
 Global options (before the command):
   --quiet   --verbose   --no-ui   --ui   --ui=none|auto|dialog
-  (--quiet/--verbose also work after convert, optimize, and resize.)
+  (--quiet/--verbose also work after convert, optimize, resize, and info.)
+
+Batches of more than one file prefix each per-file message with its
+position, "[3/12]", and the closing summary adds the elapsed time.
 
 Examples:
   $EGOMAT_NAME convert -f webp -q 80 -- *.png
@@ -92,7 +105,9 @@ Examples:
   $EGOMAT_NAME convert -f webp --files-from0 list0.txt
   $EGOMAT_NAME optimize -l balanced --backup -- photo.jpg
   $EGOMAT_NAME resize 1600 -- photo.jpg
+  $EGOMAT_NAME resize 1600 -q 85 -- photo.jpg
   $EGOMAT_NAME info -- shot.png
+  $EGOMAT_NAME info --recursive photos/
 
 Conversion needs ImageMagick, ffmpeg, cwebp/avifenc or img2pdf.
 Optimization needs any of oxipng, optipng, pngquant, jpegoptim, gifsicle,
@@ -159,7 +174,10 @@ Behaviour:
   writes photo.webp next to it; converting to the same format writes
   photo-egomat.<fmt>. Existing outputs are handled by --on-conflict:
   unique rename by default, or skip, overwrite, or ask. Metadata is
-  stripped by default where the backend supports it. With --recursive,
+  stripped by default where the backend supports it. A quality request
+  for a lossless target (png, gif, bmp, tiff, ico) is warned about, not
+  applied. With several input files, each per-file message is prefixed
+  "[i/N]" and the summary adds the elapsed time. With --recursive,
   a directory argument is an error without the flag; with it, nested
   images are converted and skipped non-images are reported in the final
   summary as skipped inputs, never as failures. Use "--" before
@@ -230,7 +248,9 @@ Behaviour:
   still readable as an image, and smaller than the input. Without
   --force, an empty, unreadable, equal, or larger candidate is discarded
   and the source stays unchanged; with --outdir/--suffix no output file
-  is written in that case. With --recursive, a directory argument is an
+  is written in that case. With several input files, each per-file
+  message is prefixed "[i/N]" and the summary adds the elapsed time.
+  With --recursive, a directory argument is an
   error without the flag; with it, nested images are optimized and
   skipped non-images are reported as skipped inputs, never as failures.
   See "$EGOMAT_NAME help optimize" and the README for what each level
@@ -266,6 +286,11 @@ GEOMETRY is ImageMagick size syntax, for example:
   x1080      height of 1080 pixels, preserve aspect ratio
 
 Options:
+  -q, --quality N      quality 1-100 when the copy is re-encoded with a
+                       lossy codec (jpg, webp, avif); default: the
+                       backend's own (jpg 88, webp 82, avif 60). A
+                       quality request for png, gif, bmp, tiff, or ico
+                       files is warned about, not applied
   -o, --outdir DIR     write into DIR (default: next to the source)
       --output-dir DIR
   -s, --suffix SUFFIX  file-name suffix (default: -resized)
@@ -296,7 +321,11 @@ Options:
 Behaviour:
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
   photo-resized.jpg next to the source. Use --suffix to change the name
-  and --outdir to change the folder. With --recursive, a directory
+  and --outdir to change the folder. Resizing re-encodes the image, so
+  a lossy source (jpg, webp, avif) can lose a little more quality;
+  --quality keeps that under control. With several input files, each
+  per-file message is prefixed "[i/N]" and the summary adds the elapsed
+  time. With --recursive, a directory
   argument is an error without the flag; with it, nested images are
   resized and skipped non-images are reported as skipped inputs, never
   as failures. The FFmpeg fallback translates
@@ -306,6 +335,7 @@ Behaviour:
 
 Examples:
   $EGOMAT_NAME resize 1600 -- photo.jpg
+  $EGOMAT_NAME resize 1600 -q 85 -- photo.jpg
   $EGOMAT_NAME resize 1920x1080 -- photo.jpg
   $EGOMAT_NAME resize 800x800! -- photo.png
   $EGOMAT_NAME resize 1920x\> -- photo.jpg
@@ -323,28 +353,40 @@ usage_info() {
 $EGOMAT_NAME info — show format, dimensions, and size for images.
 
 Usage:
-  $EGOMAT_NAME info FILE...
-  $EGOMAT_NAME info -- FILE...
+  $EGOMAT_NAME info [options] FILE...
+  $EGOMAT_NAME info [options] -- FILE...
 
 Options:
+      --recursive      accept directories as inputs: each directory is
+                       walked and every image file inside is listed;
+                       files that do not look like images are skipped and
+                       counted as skipped inputs (hidden files and
+                       directories are ignored; symlinks to directories
+                       are not followed). Without the flag, a directory
+                       argument is an error, as for the other commands
       --files-from FILE read input paths from FILE, one per line; "-"
                        reads standard input. Blank lines are ignored and
                        several lists may be given; standard input can be
                        listed once
       --files-from0 FILE like --files-from, but NUL-separated
+      --quiet           print only errors (no total line)
+      --verbose         print backend decisions and errors
   -h, --help           show this help and exit
 
 Behaviour:
   Prints the path, format, pixel dimensions, and byte size for each
-  file. Files that are not readable images are reported on stderr and
-  skipped; info never modifies a file. Use "--" before file names that
-  begin with a dash. Global --quiet/--verbose go before the command,
-  e.g. "$EGOMAT_NAME --verbose info photo.png".
+  file, and a "N file(s), SIZE total" line on standard error when more
+  than one file is listed. Files that are not readable images are
+  reported on stderr and skipped; info never modifies a file. Use "--"
+  before file names that begin with a dash. Global --quiet/--verbose go
+  before the command, e.g. "$EGOMAT_NAME --verbose info photo.png".
 
 Examples:
   $EGOMAT_NAME info photo.png
   $EGOMAT_NAME info -- shot.png
   $EGOMAT_NAME info *.jpg
+  $EGOMAT_NAME info --recursive photos/
+  $EGOMAT_NAME info --quiet --recursive photos/
   $EGOMAT_NAME info -- -odd-image.png
   $EGOMAT_NAME info --files-from list.txt
   $EGOMAT_NAME help info

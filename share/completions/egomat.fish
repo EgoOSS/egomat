@@ -41,10 +41,10 @@ end
 # No file completion by default; it is re-enabled per command below.
 complete -c egomat -f
 
-# Global options. --quiet/--verbose also work after convert, optimize and
-# resize; --no-ui/--ui belong before the command only.
-complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize' -l quiet -d 'print only errors'
-complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize' -l verbose -d 'print backend decisions and errors'
+# Global options. --quiet/--verbose also work after convert, optimize,
+# resize, and info; --no-ui/--ui belong before the command only.
+complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize info' -l quiet -d 'print only errors'
+complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize info' -l verbose -d 'print backend decisions and errors'
 complete -c egomat -n __fish_use_subcommand -l no-ui -d 'never open dialogs'
 complete -c egomat -n __fish_use_subcommand -l ui -d 'open dialogs when available'
 complete -c egomat -s h -l help -d 'show help and exit'
@@ -71,13 +71,13 @@ complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l o
 complete -c egomat -n '__fish_seen_subcommand_from install uninstall' -l prefix -r -f -a '(__fish_complete_directories)' -d 'install under DIR'
 
 # Per-command options.
-complete -c egomat -n '__fish_seen_subcommand_from convert' -s q -l quality -x -d 'quality 1-100 for lossy formats'
+complete -c egomat -n '__fish_seen_subcommand_from convert resize' -s q -l quality -x -d 'quality 1-100 for lossy formats'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -s r -l resize -l size -x -d 'resize geometry, e.g. 1920x1080'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -s s -l suffix -x -d 'add SUFFIX to the new file name'
 complete -c egomat -n '__fish_seen_subcommand_from convert resize' -l overwrite -d 'shorthand for --on-conflict overwrite'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -l keep-metadata -d 'do not strip EXIF/ICC data'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -l delete-source -d 'remove the source after conversion'
-complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l recursive -d 'accept directories and process image files inside'
+complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l recursive -d 'accept directories and process image files inside'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l files-from -r -d 'read input paths from FILE, one per line (- for stdin)'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l files-from0 -r -d 'read NUL-delimited input paths from FILE'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l dry-run -d 'show the plan and write nothing'

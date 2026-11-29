@@ -392,6 +392,18 @@ check "same format wrote -egomat" test -s "$TMP/photo-egomat.png"
 
 check "batch conversion" "$EGOMAT" convert -f webp "$TMP/photo.png" "$TMP/photo.jpg"
 
+# Multi-file runs prefix each log line with its position; a single-file
+# run carries no tag.
+check "batch convert tags each file" bash -c \
+  "cp '$TMP/photo.png' '$TMP/p1.png' && cp '$TMP/photo.png' '$TMP/p2.png' &&
+   '$EGOMAT' convert -f webp -o '$TMP/tagout' '$TMP/p1.png' '$TMP/p2.png' 2>&1 | grep -q '\[2/2\]'"
+check "single-file convert carries no tag" bash -c \
+  "! '$EGOMAT' convert -f webp -o '$TMP/tagout' '$TMP/p1.png' 2>&1 | grep -q '\[1/1\]'"
+check "convert warns about quality on png" bash -c \
+  "'$EGOMAT' convert --dry-run -f png -q 90 '$TMP/photo.png' 2>&1 | grep -q 'quality has no effect'"
+check "convert stays quiet about quality on webp" bash -c \
+  "! '$EGOMAT' convert --dry-run -f webp -q 90 '$TMP/photo.png' 2>&1 | grep -q 'quality has no effect'"
+
 check "unknown format is refused" bash -c "! '$EGOMAT' convert -f nonsense '$TMP/photo.png'"
 check "bad geometry is refused" bash -c "! '$EGOMAT' convert -f png -r 'abc!' '$TMP/photo.png'"
 
@@ -489,6 +501,8 @@ check "recursive optimize walks a dashed directory" bash -c \
 rm -f -- "$TMP/-dash.png" "$TMP/-dash.webp" "$TMP/-dashed/inner.webp"
 check "recursive convert of an all-text directory succeeds" bash -c \
   "'$EGOMAT' convert -f webp --recursive -o '$TMP/tree-text' '$tree/only-text' 2>&1 | grep -q '1 input(s) skipped'"
+check "recursive run with no images warns" bash -c \
+  "'$EGOMAT' convert -f webp --recursive '$tree/only-text' 2>&1 | grep -q 'no image files found'"
 check "explicit non-image file still fails" bash -c \
   "! '$EGOMAT' convert -f webp '$tree/notes.txt' >/dev/null 2>&1"
 check "recursive dry run writes nothing" bash -c \
@@ -567,7 +581,10 @@ check "standard input can only be listed once" bash -c \
   "! printf '%s\n' '$lists/a.png' | '$EGOMAT' convert -f webp --files-from - --files-from - -o '$lists/out7' >/dev/null 2>&1"
 
 # --- optimisation ----------------------------------------------------------
-if "$EGOMAT" formats 2>/dev/null | grep -q 'oxipng\s*yes\|optipng\s*yes\|pngquant\s*yes'; then
+# grep without -q reads the whole stream; -q exits on the first match,
+# the producer then dies of SIGPIPE, and "set -o pipefail" would make the
+# whole condition fail and silently skip the checks below.
+if "$EGOMAT" formats 2>/dev/null | grep 'oxipng\s*yes\|optipng\s*yes\|pngquant\s*yes' >/dev/null; then
   cp -- "$TMP/photo.png" "$TMP/before.png"
   check "optimize png" "$EGOMAT" optimize -l balanced "$TMP/photo.png"
   check "png still readable after optimize" test -s "$TMP/photo.png"
@@ -594,14 +611,16 @@ check "optimize keeps the mode of the original" bash -c \
   "'$EGOMAT' optimize -l aggressive --force '$TMP/mode.bmp' >/dev/null 2>&1 &&
    [ \"\$(stat -c %a '$TMP/mode.bmp')\" = 644 ]"
 
-if "$EGOMAT" formats 2>/dev/null | grep -q 'oxipng\s*yes\|optipng\s*yes\|zopflipng\s*yes\|pngquant\s*yes'; then
-  check "optimize to outdir" "$EGOMAT" optimize -l light -o "$TMP/opt" "$TMP/photo.png"
+if "$EGOMAT" formats 2>/dev/null | grep 'oxipng\s*yes\|optipng\s*yes\|zopflipng\s*yes\|pngquant\s*yes' >/dev/null; then
+  # --force: the balanced pass above may already have made photo.png
+  # optimal, in which case a light pass would rightly write no copy.
+  check "optimize to outdir" "$EGOMAT" optimize -l light --force -o "$TMP/opt" "$TMP/photo.png"
   check "optimized copy exists" test -s "$TMP/opt/photo.png"
 else
   echo "  skip optimize to outdir (no PNG optimiser installed)"
 fi
 
-if "$EGOMAT" formats 2>/dev/null | grep -q 'oxipng\s*yes\|optipng\s*yes\|zopflipng\s*yes\|pngquant\s*yes\|jpegoptim\s*yes\|jpegtran\s*yes\|gifsicle\s*yes\|svgo\s*yes\|cwebp\s*yes\|webpmux\s*yes\|ImageMagick\s*yes'; then
+if "$EGOMAT" formats 2>/dev/null | grep 'oxipng\s*yes\|optipng\s*yes\|zopflipng\s*yes\|pngquant\s*yes\|jpegoptim\s*yes\|jpegtran\s*yes\|gifsicle\s*yes\|svgo\s*yes\|cwebp\s*yes\|webpmux\s*yes\|ImageMagick\s*yes' >/dev/null; then
   cp -- "$TMP/photo.png" "$TMP/concurrent.png"
   "$EGOMAT" optimize -l light --force "$TMP/concurrent.png" >/dev/null 2>&1 &
   optimize_pid_1=$!
@@ -670,8 +689,36 @@ check "backup write failure preserves source" cmp -s "$TMP/photo.png" "$TMP/no-b
 check "resize command" "$EGOMAT" resize 200 "$TMP/photo.png"
 check "resized file exists" test -s "$TMP/photo-resized.png"
 
+check "resize accepts --quality" bash -c \
+  "'$EGOMAT' resize 100 -q 70 -o '$TMP/rq' '$TMP/photo.png' >/dev/null 2>&1 &&
+   test -s '$TMP/rq/photo-resized.png'"
+check "resize --quality also accepts the = form" bash -c \
+  "'$EGOMAT' resize 100 --quality=70 --dry-run '$TMP/photo.png' | grep -q 'quality 70'"
+check "resize dry run shows the quality" bash -c \
+  "'$EGOMAT' resize 100 --dry-run -q 70 '$TMP/photo.png' | grep -q 'quality 70'"
+check "resize refuses an out-of-range quality" bash -c \
+  "! '$EGOMAT' resize 100 -q 0 '$TMP/photo.png' >/dev/null 2>&1"
+check "resize warns about quality on png" bash -c \
+  "'$EGOMAT' resize 100 --dry-run -q 70 '$TMP/photo.png' 2>&1 | grep -q 'quality has no effect'"
+
 # --- info ------------------------------------------------------------------
 check "info runs" "$EGOMAT" info "$TMP/photo.png"
+
+# --- info directories and totals --------------------------------------------
+check "info accepts --recursive" bash -c \
+  "'$EGOMAT' info --recursive '$tree' | grep -q 'a.png'"
+check "info --recursive skips non-images" bash -c \
+  "'$EGOMAT' info --recursive '$tree' 2>&1 | grep -q 'notes.txt'"
+check "info --recursive prints a total" bash -c \
+  "'$EGOMAT' info --recursive '$tree' 2>&1 | grep -q 'file(s), .* total'"
+check "info --quiet prints no total" bash -c \
+  "! '$EGOMAT' info --quiet --recursive '$tree' 2>&1 | grep -q 'total'"
+check "single-file info prints no total" bash -c \
+  "! '$EGOMAT' info '$TMP/photo.png' 2>&1 | grep -q 'total'"
+check "info directory without --recursive is refused" bash -c \
+  "! '$EGOMAT' info '$tree' >/dev/null 2>&1"
+check "info refusal suggests --recursive" bash -c \
+  "'$EGOMAT' info '$tree' 2>&1 | grep -q 'use --recursive'"
 
 # --- menu entry points -----------------------------------------------------
 check "menu convert" "$EGOMAT" menu convert webp "$TMP/photo.png"

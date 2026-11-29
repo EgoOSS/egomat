@@ -6,26 +6,64 @@ EGOMAT_VERSION="1.0.0"
 EGOMAT_NAME="egomat"
 
 # ---------------------------------------------------------------------------
+# Clock, for the elapsed-time line the summary shows.
+# ---------------------------------------------------------------------------
+
+# Print the current time in seconds, with a fraction when the shell offers
+# it (bash 5) and whole seconds otherwise; awk does the arithmetic either way.
+egomat_now() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    printf '%s\n' "$EPOCHREALTIME"
+  else
+    printf '%s.0\n' "$(date +%s)"
+  fi
+}
+
+EGOMAT_START=$(egomat_now)
+
+# ---------------------------------------------------------------------------
 # Logging. Everything goes to stderr so that stdout stays machine-readable.
 # ---------------------------------------------------------------------------
 EGOMAT_LOG_LEVEL=${EGOMAT_LOG_LEVEL:-normal}
 
+# Batch progress. The file-processing commands set index and total before
+# each file; with more than one file in the run, every log line is prefixed
+# with its position ("[3/12] ") so long batches show where they are.
+EGOMAT_BATCH_INDEX=0
+EGOMAT_BATCH_TOTAL=0
+
+# Set _EGOMAT_TAG to "[i/N] " while a batch of more than one file is in
+# progress, and to an empty string otherwise. The log functions call this
+# before printing (the tag is set like EGOMAT_TEMP_PATH: the caller reads
+# the variable the helper fills in).
+egomat_log_tag() {
+  if [ "$EGOMAT_BATCH_TOTAL" -gt 1 ]; then
+    printf -v _EGOMAT_TAG '[%d/%d] ' "$EGOMAT_BATCH_INDEX" "$EGOMAT_BATCH_TOTAL"
+  else
+    _EGOMAT_TAG=""
+  fi
+}
+
 log_info() {
   [ "$EGOMAT_LOG_LEVEL" = quiet ] && return 0
-  printf 'egomat: %s\n' "$(sanitize_display "$*")" >&2
+  egomat_log_tag
+  printf 'egomat: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_verbose() {
   [ "$EGOMAT_LOG_LEVEL" = verbose ] || return 0
-  printf 'egomat: %s\n' "$(sanitize_display "$*")" >&2
+  egomat_log_tag
+  printf 'egomat: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_warn() {
-  printf 'egomat: warning: %s\n' "$(sanitize_display "$*")" >&2
+  egomat_log_tag
+  printf 'egomat: warning: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_error() {
-  printf 'egomat: error: %s\n' "$(sanitize_display "$*")" >&2
+  egomat_log_tag
+  printf 'egomat: error: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 die() {
@@ -379,6 +417,11 @@ expand_inputs() {
       EGOMAT_INPUT_FILES+=("$item")
     fi
   done
+  if [ ${#EGOMAT_INPUT_FILES[@]} -eq 0 ]; then
+    # Only directory arguments were given and none held an image: say so
+    # instead of finishing silently.
+    log_warn "no image files found (nothing to do)"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -427,10 +470,33 @@ report_text() {
   printf '%s' "$t"
 }
 
+# "finished in 42 s" for a run that did something and took at least a
+# second; nothing otherwise, so quick jobs stay quiet.
+duration_text() {
+  local n
+  n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_SKIPPED +
+       EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
+  [ "$n" -gt 0 ] || return 0
+  awk -v a="$EGOMAT_START" -v b="$(egomat_now)" 'BEGIN {
+    s = b - a
+    if (s < 1) exit 0
+    h = int(s / 3600)
+    m = int((s - 3600 * h) / 60)
+    sec = int(s - 3600 * h - 60 * m)
+    if (h > 0)      printf "finished in %d h %02d m %02d s\n", h, m, sec
+    else if (m > 0) printf "finished in %d m %02d s\n", m, sec
+    else            printf "finished in %d s\n", sec
+  }'
+}
+
 # Show the accumulated result, then return the command's exit status.
 finish() {
-  local rc=${1:-0} body
+  local rc=${1:-0} body t
   body=$(report_text)
+  t=$(duration_text)
+  # $() above strips the trailing newline, so the duration line needs one
+  # of its own; when t is empty, body keeps its single trailing newline.
+  [ -n "$t" ] && body="$body"$'\n'"$t"
   if [ -n "$body" ]; then
     if [ "${EGOMAT_INTERACTIVE:-0}" -eq 1 ]; then
       if [ "$rc" -ne 0 ]; then
