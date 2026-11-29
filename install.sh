@@ -142,7 +142,7 @@ esc() { printf '%s' "$1"; }
 # out of the quoted string or trigger expansion. Inserted literally.
 esc_desktop() {
   local s=$1
-  s=${s//\/\\}     # backslash first
+  s=${s//\\/\\\\}   # backslash first (a path carrying "/\" must not lose it)
   s=${s//\"/\\\"}  # double quote
   s=${s//\`/\\\`}  # backtick
   s=${s//\$/\\$}    # dollar (no command/variable expansion)
@@ -155,7 +155,7 @@ esc_desktop() {
 # break out of the quotes or execute "$(...)" / "\`...\`" / "$name".
 esc_shell() {
   local s=$1
-  s=${s//\/\\}     # backslash first
+  s=${s//\\/\\\\}   # backslash first
   s=${s//\"/\\\"}
   s=${s//\`/\\\`}
   s=${s//\$/\\$}
@@ -333,7 +333,11 @@ render() {
     return 1
   fi
   chmod "$mode" -- "$tmp" || { rm -f -- "$tmp"; return 1; }
-  mv -f -- "$tmp" "$dst" || { rm -f -- "$tmp"; return 1; }
+  # -T treats the destination as the final path, so a symlink planted there
+  # is replaced (rename does not follow the last component) instead of the
+  # rendered file being dropped under a random name inside the directory
+  # the symlink points at.
+  mv -fT -- "$tmp" "$dst" || { rm -f -- "$tmp"; return 1; }
 }
 
 # ---------------------------------------------------------------------------
@@ -381,7 +385,7 @@ step_link() {
     printf ' "$@"\n'
   } >"$tmp" || { rm -f -- "$tmp"; return 1; }
   chmod 0755 -- "$tmp" || { rm -f -- "$tmp"; return 1; }
-  mv -f -- "$tmp" "$EGOMAT" || { rm -f -- "$tmp"; return 1; }
+  mv -fT -- "$tmp" "$EGOMAT" || { rm -f -- "$tmp"; return 1; }
 }
 
 step_kde() {

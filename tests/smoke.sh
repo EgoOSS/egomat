@@ -942,6 +942,26 @@ check "installer escapes shell metacharacters in Nautilus script" bash -c \
    grep -F -q '\\\$(id)' '$INJPFX/share/nautilus/scripts/Egomat/Egomat...' &&
    bash -n '$INJPFX/share/nautilus/scripts/Egomat/Egomat...'"
 
+BSPFX="$hard/bs\\pfx"   # literal backslash in the prefix
+check "installer escapes a backslash in the install prefix" bash -c \
+  "'$ROOT/install.sh' --prefix '$BSPFX' --no-kde --no-completions >/dev/null 2>&1 &&
+   grep -F -q 'bs\\\\pfx' '$BSPFX/share/nautilus/scripts/Egomat/Egomat...' &&
+   bash -n '$BSPFX/share/nautilus/scripts/Egomat/Egomat...'"
+
+SBSPFX="$hard/bs/\\pfx"  # prefix containing the "/\" sequence
+check "installer keeps a \"/\\\" sequence in the install prefix" bash -c \
+  "'$ROOT/install.sh' --prefix '$SBSPFX' --no-kde --no-completions >/dev/null 2>&1 &&
+   grep -F -q 'bs/\\\\pfx' '$SBSPFX/share/nautilus/scripts/Egomat/Egomat...'"
+
+RENDDIR="$hard/rendlink"
+mkdir -p -- "$RENDDIR/share/applications/outside"
+ln -s -- outside "$RENDDIR/share/applications/egomat.desktop"
+check "rendered files replace a symlinked destination instead of following it" bash -c \
+  "'$ROOT/install.sh' --prefix '$RENDDIR' --no-kde --no-freedesktop --no-completions >/dev/null 2>&1 &&
+   test -f '$RENDDIR/share/applications/egomat.desktop' &&
+   test ! -L '$RENDDIR/share/applications/egomat.desktop' &&
+   ! compgen -G '$RENDDIR/share/applications/outside/*' >/dev/null"
+
 DIRLINK="$hard/dirlink"
 mkdir -p -- "$DIRLINK/share" "$hard/dirlink_outside"
 ln -s -- "$hard/dirlink_outside" "$DIRLINK/share/applications"
