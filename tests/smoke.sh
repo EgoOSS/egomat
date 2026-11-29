@@ -53,6 +53,27 @@ printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 
 check "test fixtures created" test -s "$TMP/photo.png"
 check "version runs" "$EGOMAT" version
+
+if command -v magick >/dev/null 2>&1; then
+  LIMITBIN="$TMP/limitbin"
+  mkdir -p -- "$LIMITBIN"
+  REAL_MAGICK=$(command -v magick)
+  cat >"$LIMITBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$MAGICK_MEMORY_LIMIT" "$MAGICK_MAP_LIMIT" \
+  "$MAGICK_DISK_LIMIT" "$MAGICK_TIME_LIMIT" "$MAGICK_AREA_LIMIT" \
+  "$MAGICK_WIDTH_LIMIT" "$MAGICK_HEIGHT_LIMIT" >"$MAGICK_LIMIT_LOG"
+exec "$EGOMAT_TEST_REAL_MAGICK" "$@"
+EOF
+  chmod +x "$LIMITBIN/magick"
+  check "ImageMagick decoder limits are bounded and caller-overridable" bash -c \
+    "env PATH='$LIMITBIN:$PATH' MAGICK_LIMIT_LOG='$TMP/magick-limits' \\
+      EGOMAT_TEST_REAL_MAGICK='$REAL_MAGICK' MAGICK_MEMORY_LIMIT=48MiB \\
+      '$EGOMAT' convert -f png -o '$TMP/limited' '$TMP/photo.jpg' >/dev/null 2>&1 &&
+     printf '48MiB\\n512MiB\\n1GiB\\n120\\n64MP\\n100000\\n100000\\n' | \\
+       cmp - '$TMP/magick-limits'"
+fi
+
 check "help runs" "$EGOMAT" help
 check "formats runs" "$EGOMAT" formats
 

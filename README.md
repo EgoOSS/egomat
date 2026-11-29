@@ -321,6 +321,14 @@ that a tool supports every format or that a conversion delegate is available.
 `--force` can write an unchanged or larger candidate, but it cannot add a
 missing optimizer or reader.
 
+ImageMagick processes run with bounded memory (256 MiB), memory-map (512 MiB),
+disk (1 GiB), time (120 seconds), image area (64 megapixels), and dimensions
+(100,000 pixels per side) by default. Override these using ImageMagick's
+`MAGICK_MEMORY_LIMIT`, `MAGICK_MAP_LIMIT`, `MAGICK_DISK_LIMIT`,
+`MAGICK_TIME_LIMIT`, `MAGICK_AREA_LIMIT`, `MAGICK_WIDTH_LIMIT`, and
+`MAGICK_HEIGHT_LIMIT` environment variables. These limits apply to ImageMagick
+only; other installed backends use their own resource controls.
+
 ### Optimization levels
 
 The actual operation depends on the installed tools:
