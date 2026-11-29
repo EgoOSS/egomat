@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -40,16 +41,17 @@ type gui struct {
 	app fyne.App
 	win fyne.Window
 
-	files     []string
-	lastIndex int
-	lastJob   *job
-	cancel    context.CancelFunc
-	jobDone   chan struct{}
-	isRunning bool
-	isTrayOn  bool
-	isVisible bool
+	files      []string
+	lastIndex  int
+	lastJob    *job
+	cancel     context.CancelFunc
+	jobDone    chan struct{}
+	isRunning  bool
+	isTrayOn   bool
+	isVisible  bool
 	isQuitting bool
-	logLines  []string
+	logLines   []string
+	logBytes   int
 
 	filesList    *widget.List
 	actionSelect *widget.Select
@@ -537,6 +539,7 @@ func (g *gui) startJob(j *job) {
 
 	g.lastJob = j
 	g.logLines = g.logLines[:0]
+	g.logBytes = 0
 	g.log.SetText("")
 	g.isRunning = true
 	g.runBtn.Disable()
@@ -603,14 +606,45 @@ func (g *gui) finishJob(j *job, err error) {
 
 // maxLogLines keeps the log entry bounded during long jobs: once the
 // cap is reached, the oldest lines are dropped for each new one.
-const maxLogLines = 2000
+const (
+	maxLogLines     = 2000
+	maxLogBytes     = 1 << 20
+	maxLogLineBytes = 16 << 10
+)
+
+func boundLogLine(line string) string {
+	if len(line) <= maxLogLineBytes {
+		return line
+	}
+	const marker = "… (line truncated)"
+	end := maxLogLineBytes - len(marker)
+	for end > 0 && !utf8.ValidString(line[:end]) {
+		end--
+	}
+	return line[:end] + marker
+}
 
 func (g *gui) appendLog(line string) {
-	g.logLines = append(g.logLines, strings.Split(line, "\n")...)
-	if len(g.logLines) > maxLogLines {
-		g.logLines = g.logLines[len(g.logLines)-maxLogLines:]
+	for _, line := range strings.Split(line, "\n") {
+		line = boundLogLine(line)
+		if len(g.logLines) > 0 {
+			g.logBytes++ // newline separator in the rendered log
+		}
+		g.logLines = append(g.logLines, line)
+		g.logBytes += len(line)
 	}
-	g.log.SetText(strings.Join(g.logLines, "\n"))
+	for len(g.logLines) > maxLogLines || g.logBytes > maxLogBytes {
+		removed := len(g.logLines[0])
+		g.logLines[0] = ""
+		g.logLines = g.logLines[1:]
+		if len(g.logLines) > 0 {
+			removed++ // separator between the removed line and its successor
+		}
+		g.logBytes -= removed
+	}
+	if g.log != nil {
+		g.log.SetText(strings.Join(g.logLines, "\n"))
+	}
 }
 
 func (g *gui) savePrefs() {

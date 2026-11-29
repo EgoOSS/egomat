@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -282,6 +282,57 @@ func (j *job) args() []string {
 	}
 }
 
+const maxOutputLine = 1024 * 1024
+
+type lineWriter struct {
+	emit     func(string)
+	line     []byte
+	dropping bool
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	written := len(p)
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		if end < 0 {
+			w.append(p)
+			break
+		}
+		w.append(p[:end])
+		w.flushLine()
+		p = p[end+1:]
+	}
+	return written, nil
+}
+
+func (w *lineWriter) append(p []byte) {
+	if w.dropping {
+		return
+	}
+	if len(w.line)+len(p) > maxOutputLine {
+		w.line = nil
+		w.dropping = true
+		return
+	}
+	w.line = append(w.line, p...)
+}
+
+func (w *lineWriter) flushLine() {
+	if w.dropping {
+		w.emit("egomat-gui: output truncated (line exceeds 1 MiB)")
+	} else {
+		w.emit(string(bytes.TrimSuffix(w.line, []byte{'\r'})))
+	}
+	w.line = w.line[:0]
+	w.dropping = false
+}
+
+func (w *lineWriter) flush() {
+	if w.dropping || len(w.line) > 0 {
+		w.flushLine()
+	}
+}
+
 func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
 	if j == nil {
 		return errors.New("missing job")
@@ -301,50 +352,50 @@ func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
 	// cancellation sends SIGTERM to the entire group, letting egomat's trap
 	// remove temporary files and stopping orphaned encoders.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	waitDone := make(chan struct{})
+	var cancelOnce sync.Once
+	var cancelErr error
 	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		cancelOnce.Do(func() {
+			if cmd.Process == nil {
+				return
+			}
+			pgid := cmd.Process.Pid
+			cancelErr = syscall.Kill(-pgid, syscall.SIGTERM)
+			if errors.Is(cancelErr, syscall.ESRCH) {
+				cancelErr = nil
+			}
+			if cancelErr == nil {
+				go func() {
+					timer := time.NewTimer(2 * time.Second)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+						if err := syscall.Kill(-pgid, 0); err == nil || errors.Is(err, syscall.EPERM) {
+							_ = syscall.Kill(-pgid, syscall.SIGKILL)
+						}
+					case <-waitDone:
+					}
+				}()
+			}
+		})
+		return cancelErr
 	}
 	cmd.WaitDelay = 3 * time.Second
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("creating stdout pipe: %w", err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("creating stderr pipe: %w", err)
-	}
+	stdout := &lineWriter{emit: emit}
+	stderr := &lineWriter{emit: emit}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("starting egomat: %w", err)
 	}
 
-	var wg sync.WaitGroup
-	stream := func(r *bufio.Scanner) {
-		defer wg.Done()
-		for r.Scan() {
-			emit(r.Text())
-		}
-		// A line longer than the scanner buffer would otherwise end the
-		// stream silently; say so instead.
-		if err := r.Err(); err != nil {
-			emit(fmt.Sprintf("egomat-gui: output truncated (%v)", err))
-		}
-	}
-
-	outScan := bufio.NewScanner(stdout)
-	errScan := bufio.NewScanner(stderr)
-	outScan.Buffer(make([]byte, 64*1024), 1024*1024)
-	errScan.Buffer(make([]byte, 64*1024), 1024*1024)
-	wg.Add(2)
-	go stream(outScan)
-	go stream(errScan)
-	wg.Wait()
-
-	err = cmd.Wait()
+	err := cmd.Wait()
+	close(waitDone)
+	stdout.flush()
+	stderr.flush()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return context.Canceled
 	}

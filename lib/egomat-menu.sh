@@ -97,7 +97,10 @@ Global options (before the command):
   (--quiet/--verbose also work after convert, optimize, resize, and info.)
 
 Batches of more than one file prefix each per-file message with its
-position, "[3/12]", and the closing summary adds the elapsed time.
+position, "[3/12]". The closing summary lists every written output
+path, the converted/optimized/unchanged/skipped/failed counts with
+saved bytes and percentage savings, and the elapsed time for runs
+that take a second or more.
 
 Examples:
   $EGOMAT_NAME convert -f webp -q 80 -- *.png
@@ -183,7 +186,9 @@ Behaviour:
   stripped by default where the backend supports it. A quality request
   for a lossless target (png, gif, bmp, tiff, ico) is warned about, not
   applied. With several input files, each per-file message is prefixed
-  "[i/N]" and the summary adds the elapsed time. A failure does not stop
+  "[i/N]". The closing summary lists every written output path, the
+  converted/unchanged/skipped/failed counts with saved bytes and
+  percentage savings, and the elapsed time. A failure does not stop
   the batch by default: the remaining inputs are attempted and all
   failures appear in the summary. --fail-fast stops after the first
   failure and reports how many inputs were left unprocessed; skipped
@@ -262,8 +267,11 @@ Behaviour:
   still readable as an image, and smaller than the input. Without
   --force, an empty, unreadable, equal, or larger candidate is discarded
   and the source stays unchanged; with --outdir/--suffix no output file
-  is written in that case. With several input files, each per-file
-  message is prefixed "[i/N]" and the summary adds the elapsed time.
+  is written in that case. A discarded candidate counts as unchanged,
+  not optimized. With several input files, each per-file message is
+  prefixed "[i/N]". The closing summary lists every written output
+  path, the optimized/unchanged/skipped/failed counts with saved
+  bytes and percentage savings, and the elapsed time.
   A failure does not stop the batch by default; --fail-fast stops after
   the first failure and reports how many inputs were left unprocessed.
   With --recursive, a directory argument is an
@@ -344,8 +352,10 @@ Behaviour:
   and --outdir to change the folder. Resizing re-encodes the image, so
   a lossy source (jpg, webp, avif) can lose a little more quality;
   --quality keeps that under control. With several input files, each
-  per-file message is prefixed "[i/N]" and the summary adds the elapsed
-  time. A failure does not stop the batch by default; --fail-fast stops
+  per-file message is prefixed "[i/N]". The closing summary lists
+  every written output path, the converted/skipped/failed counts with
+  saved bytes and percentage savings, and the elapsed time.
+  A failure does not stop the batch by default; --fail-fast stops
   after the first failure and reports how many inputs were left
   unprocessed. With --recursive, a directory
   argument is an error without the flag; with it, nested images are
@@ -819,7 +829,16 @@ cmd_assistant() {
     listing=$(ui_pick_files) || exit 0
     [ -n "$listing" ] || exit 0
     while IFS= read -r line; do
-      [ -n "$line" ] && files+=("$line")
+      [ -n "$line" ] || continue
+      # The picker separates names with newlines, so a name that contains one
+      # comes back in pieces. Only absolute paths are complete; stop before
+      # acting on a fragment that would resolve against the current directory.
+      case $line in
+        /*) files+=("$line") ;;
+        *)
+          ui_error "$EGOMAT_NAME" "A picked file name contains a newline, so it cannot be processed here. Use the command line instead."
+          exit 1 ;;
+      esac
     done <<<"$listing"
     [ ${#files[@]} -gt 0 ] || exit 0
   fi

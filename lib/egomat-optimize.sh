@@ -495,7 +495,7 @@ optimize_one() {
   # over the link itself would quietly replace it with a regular file.
   real=$src
   if [ -L "$src" ]; then
-    real=$(readlink -f -- "$src" 2>/dev/null) || real=$src
+    capture_path_to real readlink -f -- "$src" 2>/dev/null || real=$src
     [ -f "$real" ] || real=$src
   fi
 
@@ -703,7 +703,7 @@ optimize_one() {
     else
       log_info "$(basename -- "$src") was not written (result is not smaller)"
     fi
-    EGOMAT_OPTIMIZED=$((EGOMAT_OPTIMIZED + 1))
+    EGOMAT_UNCHANGED=$((EGOMAT_UNCHANGED + 1))
     return 0
   fi
 
@@ -748,6 +748,7 @@ optimize_one() {
   [ "$claimed" -eq 1 ] && egomat_forget_claim "$target"
   track_sizes "$before" "$after"
   EGOMAT_OPTIMIZED=$((EGOMAT_OPTIMIZED + 1))
+  egomat_record_output "$target"
   if [ "$target" = "$src" ]; then
     log_info "$(basename -- "$src") $before -> $after bytes ($(human "$before") -> $(human "$after"))"
   else

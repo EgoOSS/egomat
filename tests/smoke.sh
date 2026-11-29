@@ -53,6 +53,27 @@ printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 
 check "test fixtures created" test -s "$TMP/photo.png"
 check "version runs" "$EGOMAT" version
+
+if command -v magick >/dev/null 2>&1; then
+  LIMITBIN="$TMP/limitbin"
+  mkdir -p -- "$LIMITBIN"
+  REAL_MAGICK=$(command -v magick)
+  cat >"$LIMITBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$MAGICK_MEMORY_LIMIT" "$MAGICK_MAP_LIMIT" \
+  "$MAGICK_DISK_LIMIT" "$MAGICK_TIME_LIMIT" "$MAGICK_AREA_LIMIT" \
+  "$MAGICK_WIDTH_LIMIT" "$MAGICK_HEIGHT_LIMIT" >"$MAGICK_LIMIT_LOG"
+exec "$EGOMAT_TEST_REAL_MAGICK" "$@"
+EOF
+  chmod +x "$LIMITBIN/magick"
+  check "ImageMagick decoder limits are bounded and caller-overridable" bash -c \
+    "env PATH='$LIMITBIN:$PATH' MAGICK_LIMIT_LOG='$TMP/magick-limits' \\
+      EGOMAT_TEST_REAL_MAGICK='$REAL_MAGICK' MAGICK_MEMORY_LIMIT=48MiB \\
+      '$EGOMAT' convert -f png -o '$TMP/limited' '$TMP/photo.jpg' >/dev/null 2>&1 &&
+     printf '48MiB\\n512MiB\\n1GiB\\n120\\n64MP\\n100000\\n100000\\n' | \\
+       cmp - '$TMP/magick-limits'"
+fi
+
 check "help runs" "$EGOMAT" help
 check "formats runs" "$EGOMAT" formats
 
@@ -227,11 +248,21 @@ cat >"$FAKEDIALOG/kdialog" <<'EOF'
 for arg in "$@"; do
   case $arg in
     --menu) printf '%s\n' "${FAKE_DIALOG_ANSWER:-skip}"; exit 0 ;;
+    --getopenfilename) printf '%b' "${FAKE_PICK:-}"; exit 0 ;;
   esac
 done
 exit 0
 EOF
 chmod +x "$FAKEDIALOG/kdialog"
+
+# A file picked with a newline in its name comes back split across lines.
+# The assistant must stop rather than act on the fragment "name.png", which
+# would resolve against the current directory.
+NLPICK="$TMP/nlpick"
+mkdir -p -- "$NLPICK"
+cp "$conf/photo.png" "$NLPICK/name.png"
+check "assistant refuses a picked name split by a newline" bash -c \
+  "cd '$NLPICK' && ! env EGOMAT_UI=dialog FAKE_DIALOG_ANSWER=convert-webp FAKE_PICK='/nowhere/nl\\nname.png\\n' PATH='$FAKEDIALOG':\"\$PATH\" '$EGOMAT' assistant >/dev/null 2>&1 && ! test -e '$NLPICK/name.webp'"
 
 check "dry run with ask reports the pending decision" bash -c \
   "env EGOMAT_UI=dialog PATH='$FAKEDIALOG':\"\$PATH\" \
@@ -637,6 +668,41 @@ check "bash completion suggests --fail-fast" bash -c "
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--fail-fast* ]]"
 
+# --- final batch summary -----------------------------------------------------
+# The closing summary lists every written output path and the
+# converted/optimized/unchanged/skipped/failed counts with saved bytes
+# and percentage savings; --quiet suppresses it entirely.
+sum="$TMP/summary"
+mkdir -p -- "$sum/in"
+cp -- "$TMP/photo.png" "$sum/in/a.png"
+cp -- "$TMP/photo.png" "$sum/in/b.png"
+check "summary lists output paths" bash -c \
+  "'$EGOMAT' convert -f webp -o '$sum/out' '$sum/in/a.png' '$sum/in/b.png' >'$sum/log.txt' 2>&1; grep -q '^outputs:$' '$sum/log.txt' && grep -q 'a.webp' '$sum/log.txt' && grep -q 'b.webp' '$sum/log.txt'"
+check "summary shows percentage savings" bash -c \
+  "grep -Eq 'saved \\([0-9]+%\\)' '$sum/log.txt'"
+check "summary counts converted files" bash -c \
+  "grep -q '2 file(s) converted' '$sum/log.txt'"
+check "quiet suppresses the summary and outputs" bash -c \
+  "'$EGOMAT' --quiet convert -f webp -o '$sum/outq' '$sum/in/a.png' >'$sum/logq.txt' 2>&1; ! grep -q 'outputs:' '$sum/logq.txt' && test -s '$sum/outq/a.webp'"
+check "summary counts failures with outputs" bash -c \
+  "printf '%s\\n' '$sum/in/a.png' '$sum/in/missing.png' >'$sum/mixed.txt' && '$EGOMAT' convert -f webp --files-from '$sum/mixed.txt' -o '$sum/outmix' >'$sum/logmix.txt' 2>&1; grep -q '1 file(s) failed' '$sum/logmix.txt' && grep -q '1 file(s) converted' '$sum/logmix.txt' && grep -q '^outputs:$' '$sum/logmix.txt'"
+# No-op PNG optimizers so an optimize candidate deterministically stays
+# the same size, whatever PNG tools happen to be installed.
+sumfake="$sum/fakebin"
+mkdir -p -- "$sumfake"
+for tool in oxipng optipng zopflipng pngquant; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$sumfake/$tool"
+  chmod +x "$sumfake/$tool"
+done
+check "not-smaller optimize counts as unchanged" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) unchanged' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "forced same-size optimize lists its output" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/d.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light --force -o '$sum/optout2' '$sum/in/d.png' >'$sum/logopt2.txt' 2>&1; grep -q 'same size' '$sum/logopt2.txt' && grep -q '^outputs:$' '$sum/logopt2.txt'"
+# Enlarging a tiny image must report growth, not savings.
+"$IM" -size 10x10 xc:black "$sum/in/tiny.jpg" 2>/dev/null
+check "summary reports growth when outputs are larger" bash -c \
+  "'$EGOMAT' resize 2000 -o '$sum/outbig' '$sum/in/tiny.jpg' >'$sum/logbig.txt' 2>&1; grep -q 'larger' '$sum/logbig.txt'"
+
 # --- optimisation ----------------------------------------------------------
 # grep without -q reads the whole stream; -q exits on the first match,
 # the producer then dies of SIGPIPE, and "set -o pipefail" would make the
@@ -741,6 +807,17 @@ else
   pass "backup write failure stops replacement"
 fi
 check "backup write failure preserves source" cmp -s "$TMP/photo.png" "$TMP/no-backup.png"
+
+# Command substitution normally removes trailing newlines. A symlink target
+# whose actual name ends in one must still be updated through the target.
+nl_target="$TMP/newline-target.png"$'\n'
+nl_link="$TMP/newline-link.png"
+cp -- "$TMP/photo.png" "$nl_target"
+ln -s -- "$nl_target" "$nl_link"
+nl_inode=$(stat -c %i -- "$nl_target")
+check "optimizing a symlink preserves a trailing-newline target path" bash -c \
+  "env PATH='$FAKEBIN:$PATH' OXIPNG_MODE=success '$EGOMAT' optimize -l light --force '$nl_link' >/dev/null 2>&1 &&
+   test -L '$nl_link' && test -s '$nl_target' && [ \"\$(stat -c %i -- '$nl_target')\" != '$nl_inode' ]"
 
 # --- resize ----------------------------------------------------------------
 check "resize command" "$EGOMAT" resize 200 "$TMP/photo.png"
@@ -976,6 +1053,20 @@ check "uninstaller exits non-zero when a managed file cannot be removed" bash -c
    ! '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1 &&
    chmod 755 '$ROUNINST/bin' &&
    '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1"
+
+NL_PREFIX="$hard/prefix-with-newline"$'\n'
+check "installer refuses a trailing-newline prefix" bash -c \
+  ' ! "$1" --prefix "$2" --no-kde --no-freedesktop --no-completions >/dev/null 2>&1' \
+  _ "$ROOT/install.sh" "$NL_PREFIX"
+check "installer did not create the truncated prefix" test ! -e "$hard/prefix-with-newline"
+PLAIN_PREFIX="$hard/uninstall-prefix-with-newline"
+check "install a normal prefix for the uninstaller regression" \
+  "$ROOT/install.sh" --prefix "$PLAIN_PREFIX" --no-kde --no-freedesktop --no-completions
+check "uninstaller does not truncate a trailing-newline prefix" bash -c \
+  '"$1" --prefix "$2"$'\''\n'\'' >/dev/null 2>&1 && test -x "$2/bin/egomat"' \
+  _ "$ROOT/uninstall.sh" "$PLAIN_PREFIX"
+check "uninstaller removes the exact normal prefix" \
+  "$ROOT/uninstall.sh" --prefix "$PLAIN_PREFIX"
 
 check "bash completion lists --no-completions for install" bash -c \
   "source '$ROOT/share/completions/egomat.bash'

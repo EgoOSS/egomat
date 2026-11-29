@@ -496,6 +496,7 @@ convert_one() {
   after=$(fsize "$out")
   track_sizes "$before" "$after"
   EGOMAT_CONVERTED=$((EGOMAT_CONVERTED + 1))
+  egomat_record_output "$out"
   log_info "$(basename -- "$src") -> $out ($(human "$before") -> $(human "$after"))"
 
   if [ "$OPT_DELETE_SOURCE" -eq 1 ] && [ ! "$src" -ef "$out" ]; then

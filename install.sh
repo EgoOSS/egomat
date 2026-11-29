@@ -26,6 +26,15 @@ say() { printf '%s\n' "$*"; }
 
 warn() { printf 'install.sh: %s\n' "$*" >&2; }
 
+capture_path_to() {
+  local _capture_var=$1 _capture_value
+  shift
+  _capture_value=$("$@" && printf '\001') || return 1
+  _capture_value=${_capture_value%$'\001'}
+  _capture_value=${_capture_value%$'\n'}
+  printf -v "$_capture_var" '%s' "$_capture_value"
+}
+
 dirname_of() {
   local d
   case $1 in
@@ -109,9 +118,9 @@ else
   CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 fi
 
-PREFIX=$(realpath -m -- "$PREFIX") || { warn "could not resolve install prefix"; exit 1; }
-DATA_HOME=$(realpath -m -- "$DATA_HOME") || { warn "could not resolve data directory"; exit 1; }
-CONFIG_HOME=$(realpath -m -- "$CONFIG_HOME") || { warn "could not resolve config directory"; exit 1; }
+capture_path_to PREFIX realpath -m -- "$PREFIX" || { warn "could not resolve install prefix"; exit 1; }
+capture_path_to DATA_HOME realpath -m -- "$DATA_HOME" || { warn "could not resolve data directory"; exit 1; }
+capture_path_to CONFIG_HOME realpath -m -- "$CONFIG_HOME" || { warn "could not resolve config directory"; exit 1; }
 for _chk in "$PREFIX" "$DATA_HOME" "$CONFIG_HOME"; do
   if [ "$(printf '%s' "$_chk" | LC_ALL=C tr -d '\000-\037\177')" != "$_chk" ]; then
     warn "install path must not contain control characters"
@@ -251,14 +260,14 @@ ensure_dir() {
   done
   [ "$DRY" -eq 1 ] && return 0
   mkdir -p -- "$dir" || return 1
-  canonical=$(realpath -m -- "$dir") || return 1
+  capture_path_to canonical realpath -m -- "$dir" || return 1
   if ! managed_path "$canonical"; then
     warn "refusing to follow symlink outside install tree: $dir"
     return 1
   fi
   for ((i=${#missing[@]} - 1; i >= 0; i--)); do
     path=${missing[i]}
-    canonical=$(realpath -m -- "$path") || return 1
+    capture_path_to canonical realpath -m -- "$path" || return 1
     if managed_path "$canonical"; then
       record_path D "$canonical" || return 1
     fi

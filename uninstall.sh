@@ -13,6 +13,15 @@ DRY=0
 warn() { printf 'uninstall.sh: %s\n' "$*" >&2; }
 say() { printf '%s\n' "$*"; }
 
+capture_path_to() {
+  local _capture_var=$1 _capture_value
+  shift
+  _capture_value=$("$@" && printf '\001') || return 1
+  _capture_value=${_capture_value%$'\001'}
+  _capture_value=${_capture_value%$'\n'}
+  printf -v "$_capture_var" '%s' "$_capture_value"
+}
+
 usage() {
   cat <<'EOF'
 Usage: ./uninstall.sh [options]
@@ -52,7 +61,7 @@ else
 fi
 PREFIX=${PREFIX%/}
 [ -n "$PREFIX" ] || PREFIX=/
-PREFIX=$(realpath -m -- "$PREFIX") || { warn "could not resolve install prefix"; exit 1; }
+capture_path_to PREFIX realpath -m -- "$PREFIX" || { warn "could not resolve install prefix"; exit 1; }
 
 if [ "$MODE" = system ] || [ "$PREFIX_EXPLICIT" -eq 1 ]; then
   DATA_HOME="$PREFIX/share"
@@ -64,8 +73,8 @@ if [ -z "${XDG_CONFIG_HOME:-}" ] && [ -z "${HOME:-}" ]; then
 else
   CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 fi
-DATA_HOME=$(realpath -m -- "$DATA_HOME") || { warn "could not resolve data directory"; exit 1; }
-CONFIG_HOME=$(realpath -m -- "$CONFIG_HOME") || { warn "could not resolve config directory"; exit 1; }
+capture_path_to DATA_HOME realpath -m -- "$DATA_HOME" || { warn "could not resolve data directory"; exit 1; }
+capture_path_to CONFIG_HOME realpath -m -- "$CONFIG_HOME" || { warn "could not resolve config directory"; exit 1; }
 
 MANIFEST="$PREFIX/lib/egomat/.egomat-manifest"
 
@@ -90,7 +99,7 @@ safe_path() {
   case "$base" in
     ''|.|..) return 1 ;;
   esac
-  resolved_parent=$(realpath -m -- "$parent") || return 1
+  capture_path_to resolved_parent realpath -m -- "$parent" || return 1
   if [ "$resolved_parent" = / ]; then
     candidate="/$base"
   else
@@ -102,7 +111,7 @@ safe_path() {
     roots+=("$DATA_HOME" "$CONFIG_HOME")
   fi
   for root in "${roots[@]}"; do
-    resolved_root=$(realpath -m -- "$root") || continue
+    capture_path_to resolved_root realpath -m -- "$root" || continue
     if path_within "$candidate" "$resolved_root"; then
       return 0
     fi
