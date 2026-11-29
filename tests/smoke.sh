@@ -742,6 +742,17 @@ else
 fi
 check "backup write failure preserves source" cmp -s "$TMP/photo.png" "$TMP/no-backup.png"
 
+# Command substitution normally removes trailing newlines. A symlink target
+# whose actual name ends in one must still be updated through the target.
+nl_target="$TMP/newline-target.png"$'\n'
+nl_link="$TMP/newline-link.png"
+cp -- "$TMP/photo.png" "$nl_target"
+ln -s -- "$nl_target" "$nl_link"
+nl_inode=$(stat -c %i -- "$nl_target")
+check "optimizing a symlink preserves a trailing-newline target path" bash -c \
+  "env PATH='$FAKEBIN:$PATH' OXIPNG_MODE=success '$EGOMAT' optimize -l light --force '$nl_link' >/dev/null 2>&1 &&
+   test -L '$nl_link' && test -s '$nl_target' && [ \"\$(stat -c %i -- '$nl_target')\" != '$nl_inode' ]"
+
 # --- resize ----------------------------------------------------------------
 check "resize command" "$EGOMAT" resize 200 "$TMP/photo.png"
 check "resized file exists" test -s "$TMP/photo-resized.png"
@@ -976,6 +987,20 @@ check "uninstaller exits non-zero when a managed file cannot be removed" bash -c
    ! '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1 &&
    chmod 755 '$ROUNINST/bin' &&
    '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1"
+
+NL_PREFIX="$hard/prefix-with-newline"$'\n'
+check "installer refuses a trailing-newline prefix" bash -c \
+  ' ! "$1" --prefix "$2" --no-kde --no-freedesktop --no-completions >/dev/null 2>&1' \
+  _ "$ROOT/install.sh" "$NL_PREFIX"
+check "installer did not create the truncated prefix" test ! -e "$hard/prefix-with-newline"
+PLAIN_PREFIX="$hard/uninstall-prefix-with-newline"
+check "install a normal prefix for the uninstaller regression" \
+  "$ROOT/install.sh" --prefix "$PLAIN_PREFIX" --no-kde --no-freedesktop --no-completions
+check "uninstaller does not truncate a trailing-newline prefix" bash -c \
+  '"$1" --prefix "$2"$'\''\n'\'' >/dev/null 2>&1 && test -x "$2/bin/egomat"' \
+  _ "$ROOT/uninstall.sh" "$PLAIN_PREFIX"
+check "uninstaller removes the exact normal prefix" \
+  "$ROOT/uninstall.sh" --prefix "$PLAIN_PREFIX"
 
 check "bash completion lists --no-completions for install" bash -c \
   "source '$ROOT/share/completions/egomat.bash'

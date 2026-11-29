@@ -495,7 +495,7 @@ optimize_one() {
   # over the link itself would quietly replace it with a regular file.
   real=$src
   if [ -L "$src" ]; then
-    real=$(readlink -f -- "$src" 2>/dev/null) || real=$src
+    capture_path_to real readlink -f -- "$src" 2>/dev/null || real=$src
     [ -f "$real" ] || real=$src
   fi
 

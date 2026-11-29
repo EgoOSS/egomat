@@ -103,6 +103,18 @@ have() {
   command -v -- "$1" >/dev/null 2>&1
 }
 
+# Capture a pathname from a command without command substitution trimming
+# trailing newlines from the pathname itself. The command's normal final
+# newline is removed separately after a sentinel preserves the full output.
+capture_path_to() {
+  local _capture_var=$1 _capture_value
+  shift
+  _capture_value=$("$@" && printf '\001') || return 1
+  _capture_value=${_capture_value%$'\001'}
+  _capture_value=${_capture_value%$'\n'}
+  printf -v "$_capture_var" '%s' "$_capture_value"
+}
+
 # Prefix "./" to a path that an external tool could otherwise read as
 # something other than a plain local file:
 #
