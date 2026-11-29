@@ -248,11 +248,21 @@ cat >"$FAKEDIALOG/kdialog" <<'EOF'
 for arg in "$@"; do
   case $arg in
     --menu) printf '%s\n' "${FAKE_DIALOG_ANSWER:-skip}"; exit 0 ;;
+    --getopenfilename) printf '%b' "${FAKE_PICK:-}"; exit 0 ;;
   esac
 done
 exit 0
 EOF
 chmod +x "$FAKEDIALOG/kdialog"
+
+# A file picked with a newline in its name comes back split across lines.
+# The assistant must stop rather than act on the fragment "name.png", which
+# would resolve against the current directory.
+NLPICK="$TMP/nlpick"
+mkdir -p -- "$NLPICK"
+cp "$conf/photo.png" "$NLPICK/name.png"
+check "assistant refuses a picked name split by a newline" bash -c \
+  "cd '$NLPICK' && ! env EGOMAT_UI=dialog FAKE_DIALOG_ANSWER=convert-webp FAKE_PICK='/nowhere/nl\\nname.png\\n' PATH='$FAKEDIALOG':\"\$PATH\" '$EGOMAT' assistant >/dev/null 2>&1 && ! test -e '$NLPICK/name.webp'"
 
 check "dry run with ask reports the pending decision" bash -c \
   "env EGOMAT_UI=dialog PATH='$FAKEDIALOG':\"\$PATH\" \

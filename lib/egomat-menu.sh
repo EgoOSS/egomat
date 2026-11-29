@@ -819,7 +819,16 @@ cmd_assistant() {
     listing=$(ui_pick_files) || exit 0
     [ -n "$listing" ] || exit 0
     while IFS= read -r line; do
-      [ -n "$line" ] && files+=("$line")
+      [ -n "$line" ] || continue
+      # The picker separates names with newlines, so a name that contains one
+      # comes back in pieces. Only absolute paths are complete; stop before
+      # acting on a fragment that would resolve against the current directory.
+      case $line in
+        /*) files+=("$line") ;;
+        *)
+          ui_error "$EGOMAT_NAME" "A picked file name contains a newline, so it cannot be processed here. Use the command line instead."
+          exit 1 ;;
+      esac
     done <<<"$listing"
     [ ${#files[@]} -gt 0 ] || exit 0
   fi
