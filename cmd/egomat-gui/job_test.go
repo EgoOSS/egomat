@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -341,5 +343,76 @@ func TestRunJobCancelTerminatesProcessGroup(t *testing.T) {
 
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("expected TERM cleanup marker %s to exist: %v", marker, err)
+	}
+}
+
+func TestRunJobCancelEscalatesForDescendantHoldingOutput(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-egomat")
+	pidFile := filepath.Join(dir, "descendant.pid")
+	content := "#!/usr/bin/env bash\n" +
+		"trap 'exit 0' TERM\n" +
+		"(trap '' TERM; printf '%s\\n' \"$BASHPID\" > \"" + pidFile + "\"; exec sleep 30) &\n" +
+		"while [ ! -s \"" + pidFile + "\" ]; do sleep 0.01; done\n" +
+		"echo started\n" +
+		"wait\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	j := &job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp"}
+	done := make(chan error, 1)
+	go func() {
+		done <- runJob(ctx, script, j, func(s string) {
+			if s == "started" {
+				close(started)
+			}
+		})
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fake script did not start in time")
+	}
+	start := time.Now()
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("runJob() error = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("runJob() took %v to cancel, want at most 5s", elapsed)
+		}
+		pidBytes, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatalf("reading descendant PID: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+		if err != nil {
+			t.Fatalf("parsing descendant PID: %v", err)
+		}
+		proc, err := os.FindProcess(pid)
+		if err != nil {
+			t.Fatalf("finding descendant process: %v", err)
+		}
+		if err := proc.Signal(syscall.Signal(0)); err == nil {
+			if stat, readErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")); readErr == nil {
+				fields := strings.Fields(string(stat[strings.LastIndex(string(stat), ")")+1:]))
+				if len(fields) > 0 && fields[0] == "Z" {
+					return
+				}
+			}
+			t.Errorf("descendant process %d survived cancellation", pid)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runJob() hung after a descendant ignored SIGTERM and kept output open")
 	}
 }
