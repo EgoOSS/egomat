@@ -707,6 +707,11 @@ cmd_menu() {
       ;;
   esac
 
+  # Honour a "--" separator before the file list. cmd_menu adds its own "--"
+  # when calling cmd_convert/cmd_optimize/cmd_resize/cmd_info; a caller that
+  # also passed one would otherwise leave a literal "--" as an input filename.
+  [ "${1-}" = "--" ] && shift
+
   if [ $# -eq 0 ]; then
     ui_error "$EGOMAT_NAME" "No files selected."
     exit 1

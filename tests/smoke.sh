@@ -745,6 +745,10 @@ check "install into a prefix" "$ROOT/install.sh" --prefix "$FAKE" --no-kde
 check "installed launcher runs" "$FAKE/bin/egomat" version
 check "installed launcher converts" "$FAKE/bin/egomat" convert -f webp "$TMP/photo.png" -o "$TMP/inst"
 check "installer rendered the app entry" test -s "$FAKE/share/applications/egomat.desktop"
+KDEPREFIX="$TMP/kde-prefix"
+check "installer renders the KDE service menu" "$ROOT/install.sh" --prefix "$KDEPREFIX" --no-freedesktop
+check "KDE service menu is executable" test -x \
+  "$KDEPREFIX/share/kio/servicemenus/egomat.desktop"
 check "uninstall" "$ROOT/uninstall.sh" --prefix "$FAKE"
 check "uninstall removed the launcher" test ! -e "$FAKE/bin/egomat"
 check "uninstall preserved pre-existing Egomat script" test -s \

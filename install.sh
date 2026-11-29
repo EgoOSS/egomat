@@ -386,8 +386,11 @@ step_link() {
 
 step_kde() {
   say "  KDE service menu -> $DATA_HOME/kio/servicemenus"
+  # KDE runs a service-menu .desktop through KRun, so the desktop file itself
+  # must carry the executable bit. At 0644 Dolphin shows every Egomat action
+  # but clicking one fails with "You are not authorized to execute this file".
   render "$SRC/share/kio/egomat.desktop.in" \
-    "$DATA_HOME/kio/servicemenus/egomat.desktop" 0644
+    "$DATA_HOME/kio/servicemenus/egomat.desktop" 0755
 }
 
 step_app() {
