@@ -209,7 +209,10 @@ inst() {
   fi
   ensure_dir "$(dirname_of "$dst")" || return 1
   record_installed_file "$dst" || return 1
-  cp -f -- "$src" "$dst" || return 1
+  # --remove-destination replaces a symbolic link at the destination
+  # instead of following it: a link planted in the install tree must not
+  # redirect the write to a file elsewhere.
+  cp -f --remove-destination -- "$src" "$dst" || return 1
   chmod "$mode" -- "$dst" || return 1
 }
 
@@ -237,8 +240,17 @@ render() {
   done
   ensure_dir "$(dirname_of "$dst")" || return 1
   record_installed_file "$dst" || return 1
-  sed "${sedargs[@]}" -- "$src" >"$dst" || return 1
-  chmod "$mode" -- "$dst" || return 1
+  # Render into a temporary file and move it into place: writing straight
+  # to the destination would follow a symbolic link planted there and
+  # write outside the install tree.
+  local tmp
+  tmp=$(mktemp "$dst.XXXXXX") || return 1
+  if ! sed "${sedargs[@]}" -- "$src" >"$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  chmod "$mode" -- "$tmp" || { rm -f -- "$tmp"; return 1; }
+  mv -f -- "$tmp" "$dst" || { rm -f -- "$tmp"; return 1; }
 }
 
 # ---------------------------------------------------------------------------
@@ -275,12 +287,18 @@ step_link() {
   fi
   # Fallback for file systems without symlinks. %q quotes the path so
   # that spaces, quotes and other shell metacharacters stay literal.
+  # The launcher is written through a temporary file and moved into
+  # place, so a symbolic link at the destination cannot redirect the
+  # write somewhere else.
+  local tmp
+  tmp=$(mktemp "$EGOMAT.XXXXXX") || return 1
   {
     printf '#!/bin/sh\nexec '
     printf '%q' "$LIB/bin/egomat"
     printf ' "$@"\n'
-  } >"$EGOMAT" || return 1
-  chmod 0755 -- "$EGOMAT" || return 1
+  } >"$tmp" || { rm -f -- "$tmp"; return 1; }
+  chmod 0755 -- "$tmp" || { rm -f -- "$tmp"; return 1; }
+  mv -f -- "$tmp" "$EGOMAT" || { rm -f -- "$tmp"; return 1; }
 }
 
 step_kde() {

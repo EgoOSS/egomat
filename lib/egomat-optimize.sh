@@ -70,6 +70,26 @@ egomat_temp_file() {
   EGOMAT_TEMP_FILES+=("$EGOMAT_TEMP_PATH")
 }
 
+# Create a temporary file *without* an extension in $1 and register it for
+# cleanup. ImageMagick takes the coder for a file from its name, so a copy
+# without an extension forces the format to be detected from the content
+# (see im_safe_source). The dot before the random part keeps the file out
+# of the way; the name carries no extension at all, because the random
+# part has none.
+egomat_temp_plain() {
+  local dir=$1 tag=$2 tmpdir
+  case $dir in -*) dir=./$dir ;; esac
+  if EGOMAT_TEMP_PATH=$(mktemp "$dir/.egomat-${tag}XXXXXXXX" 2>/dev/null); then
+    EGOMAT_TEMP_FILES+=("$EGOMAT_TEMP_PATH")
+    return 0
+  fi
+  # The source directory may not be writable; the copy only has to be
+  # readable, so the system temporary directory will do.
+  tmpdir=${TMPDIR:-/tmp}
+  EGOMAT_TEMP_PATH=$(mktemp "$tmpdir/.egomat-${tag}XXXXXXXX" 2>/dev/null) || return 1
+  EGOMAT_TEMP_FILES+=("$EGOMAT_TEMP_PATH")
+}
+
 egomat_cleanup_temps() {
   local path
   for path in "${EGOMAT_TEMP_FILES[@]}"; do
@@ -109,13 +129,39 @@ egomat_remove_temp() {
 # wildcard characters, the path unchanged otherwise. The link target is
 # absolute, because the link lives in the source directory and a relative
 # target would resolve against that directory instead of the working
-# directory. Runs in the calling shell on purpose: a command substitution
+# directory.
+#
+# ImageMagick also picks the coder for a file from its name: the extension
+# ("payload.phps", "payload.msl") or a prefix ("msl:", "@list"). A name
+# that is not a known image name is therefore handed over as a copy
+# without an extension, so the format comes from the content of the file
+# and never from its name. Known image names are passed through
+# unchanged — the copy would only cost time.
+#
+# Runs in the calling shell on purpose: a command substitution
 # would register the temporary in a subshell's own EGOMAT_TEMP_FILES copy,
 # which the exit traps of the main shell never see. Requires the traps to
 # be installed.
 im_safe_source() {
-  local src=$1 dir target
+  local src=$1 dir target ext
   EGOMAT_IM_SOURCE=$src
+  ext=$(file_ext "$src")
+  case " $EGOMAT_IMAGE_EXTS " in
+    *" $ext "*) ;;
+    *)
+      # Not a known image name: copy it under a name without an extension
+      # so that ImageMagick detects the format from the content.
+      dir=$(dirname_of "$src")
+      case $dir in *[?*]*|*'['*|*']'*) dir=. ;; esac
+      egomat_temp_plain "$dir" src || return 0
+      if cp -- "$src" "$EGOMAT_TEMP_PATH" 2>/dev/null; then
+        EGOMAT_IM_SOURCE=$EGOMAT_TEMP_PATH
+      else
+        egomat_remove_temp "$EGOMAT_TEMP_PATH"
+      fi
+      return 0
+      ;;
+  esac
   case $src in
     *[?*]*|*'['*|*']'*) ;;
     *) return 0 ;;
@@ -143,39 +189,32 @@ egomat_install_temp_traps() {
   trap 'egomat_cleanup_temps; exit 143' TERM
 }
 
-image_format() {
-  case $1 in
-    jpg|jpeg) printf 'JPEG\n' ;;
-    tif|tiff) printf 'TIFF\n' ;;
-    *) printf '%s\n' "$1" | tr 'a-z' 'A-Z' ;;
-  esac
-}
-
 image_readable() {
-  local f=$1 ext=${2-} m dims input
+  local f=$1 m dims
   f=$(safe_path "$f")
   im_safe_source "$f"
   f=$EGOMAT_IM_SOURCE
-  input=$f
-  [ -z "$ext" ] || input="$(image_format "$ext"):$f"
+  # The format is taken from the content of the file, never from a prefix
+  # built from its name: a name that selects a scripting coder must not
+  # decide how the file is read.
   if m=$(detect_magick); then
     if [ "$m" = magick ]; then
-      if dims=$(magick identify -quiet -format '%w %h' "$input" 2>/dev/null); then
+      if dims=$(magick identify -quiet -format '%w %h' "$f" 2>/dev/null); then
         [[ $dims =~ ^[1-9][0-9]*[[:space:]]+[1-9][0-9]* ]] && return 0
       fi
     elif have identify; then
-      if dims=$(identify -quiet -format '%w %h' "$input" 2>/dev/null); then
+      if dims=$(identify -quiet -format '%w %h' "$f" 2>/dev/null); then
         [[ $dims =~ ^[1-9][0-9]*[[:space:]]+[1-9][0-9]* ]] && return 0
       fi
     else
-      if dims=$(im "$input" -format '%w %h' info: 2>/dev/null); then
+      if dims=$(im "$f" -format '%w %h' info: 2>/dev/null); then
         [[ $dims =~ ^[1-9][0-9]*[[:space:]]+[1-9][0-9]* ]] && return 0
       fi
     fi
   fi
 
   if have ffprobe; then
-    dims=$(ffprobe -v error -select_streams v:0 \
+    dims=$(ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 \
       -show_entries stream=width,height -of csv=p=0 "$f" 2>/dev/null)
     dims=${dims%%$'\n'*}
     dims=${dims//,/ }
@@ -332,25 +371,26 @@ _opt_svg() {
 }
 
 _opt_generic() {
-  local f=$1 level=$2 ext=$3 q format o
+  local f=$1 level=$2 ext=$3 q format o safe
   case $level in
     aggressive) q=70 ;;
     balanced)   q=85 ;;
     *)          q=95 ;;
   esac
   detect_magick >/dev/null 2>&1 || return 0
-  if [ -n "$ext" ]; then
-    format=$(image_format "$ext")
-  else
-    format=$(im "$f" -format '%m' info: 2>/dev/null) || return 0
-  fi
+  # The format comes from the content of the file, not from its name: a
+  # name that selects a scripting coder ("payload.msl") must never decide
+  # how the file is read or written.
+  im_safe_source "$f"
+  safe=$EGOMAT_IM_SOURCE
+  format=$(im "$safe" -format '%m' info: 2>/dev/null) || return 0
   [ -n "$format" ] || return 0
   egomat_temp_file "$(dirname_of "$f")" gen "$ext" || return 0
   o=$EGOMAT_TEMP_PATH
   if [ "$format" = TIFF ]; then
-    im "$format:$f" -strip -compress lzw "$format:$o" >/dev/null 2>&1
+    im "$format:$safe" -strip -compress lzw "$format:$o" >/dev/null 2>&1
   else
-    im "$format:$f" -strip -quality "$q" "$format:$o" >/dev/null 2>&1
+    im "$format:$safe" -strip -quality "$q" "$format:$o" >/dev/null 2>&1
   fi
   if [ -s "$o" ]; then mv -f -- "$o" "$f"; fi
   egomat_remove_temp "$o"
@@ -380,7 +420,7 @@ backup_of() {
     return 1
   fi
   stage=$EGOMAT_TEMP_PATH
-  if ! cp -p -- "$src" "$stage"; then
+  if ! cp --preserve=mode,timestamps -- "$src" "$stage"; then
     egomat_remove_temp "$stage"
     log_error "cannot create backup for: $src"
     return 1
@@ -405,11 +445,20 @@ optimize_one() {
   src=$(safe_path "$1")
   local level=$OPT_LEVEL
   local ext dir base stem sfx target work before after policy claimed tries
+  local real write_to mode
 
   if [ ! -f "$src" ]; then
     log_error "not a file: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
+  fi
+
+  # A symbolic link is optimized through its target: writing the result
+  # over the link itself would quietly replace it with a regular file.
+  real=$src
+  if [ -L "$src" ]; then
+    real=$(readlink -f -- "$src" 2>/dev/null) || real=$src
+    [ -f "$real" ] || real=$src
   fi
 
   ext=$(file_ext "$src")
@@ -446,7 +495,8 @@ optimize_one() {
           ;;
         skip)
           if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
-            printf 'would skip: %s (target exists: %s)\n' "$src" "$target"
+            printf 'would skip: %s (target exists: %s)\n' \
+              "$(sanitize_display "$src")" "$(sanitize_display "$target")"
           else
             log_info "$(basename -- "$src") skipped (target exists: $target)"
             EGOMAT_SKIPPED=$((EGOMAT_SKIPPED + 1))
@@ -454,7 +504,11 @@ optimize_one() {
           return 0
           ;;
         rename)
-          target=$(unique_path "$target")
+          target=$(unique_path "$target") || {
+            log_error "cannot find a free name for: $src"
+            EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+            return 1
+          }
           conflict_note="unique rename (target exists)"
           ;;
       esac
@@ -485,7 +539,9 @@ optimize_one() {
     if [ -n "$od" ] && [ ! -d "$od" ]; then
       decision="$decision; create directory $od"
     fi
-    printf 'would optimize: %s -> %s (%s; %s)\n' "$src" "$target" "$op" "$decision"
+    printf 'would optimize: %s -> %s (%s; %s)\n' \
+      "$(sanitize_display "$src")" "$(sanitize_display "$target")" \
+      "$(sanitize_display "$op")" "$(sanitize_display "$decision")"
     return 0
   fi
 
@@ -533,14 +589,28 @@ optimize_one() {
     return 1
   fi
   work=$EGOMAT_TEMP_PATH
-  if ! cp -p -- "$src" "$work"; then
+  if ! cp --preserve=mode,timestamps -- "$real" "$work"; then
     log_error "cannot read: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
+  # Remember the mode of the original: the optimizers write a fresh file
+  # over the working copy, and a temporary file is readable by its owner
+  # only.
+  mode=$(stat -c '%a' -- "$real" 2>/dev/null) || mode=""
 
-  before=$(fsize "$src")
+  # An in-place run writes to the file the link points at, so the link
+  # itself survives.
+  write_to=$target
+  if [ "$target" = "$src" ] && [ "$real" != "$src" ]; then
+    write_to=$real
+  fi
+
+  before=$(fsize "$real")
   optimize_apply "$work" "$ext" "$level"
+  if [ -n "$mode" ]; then
+    chmod "$mode" -- "$work" 2>/dev/null || true
+  fi
 
   after=$(fsize "$work")
   if [ "$after" -eq 0 ]; then
@@ -577,10 +647,10 @@ optimize_one() {
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
-  if ! mv -f -- "$work" "$target"; then
+  if ! mv -f -- "$work" "$write_to"; then
     egomat_remove_temp "$work"
     [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
-    log_error "cannot write: $target"
+    log_error "cannot write: $write_to"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi

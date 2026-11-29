@@ -39,7 +39,9 @@ check_geometry() {
 
 # Rasterise an SVG with a real renderer (better than ImageMagick's fallback).
 rt_rasterize_svg() {
-  local src=$1 out=$2 w=""
+  local src out w=""
+  src=$(safe_path "$1")
+  out=$(safe_path "$2")
   case ${OPT_RESIZE-} in
     [0-9]*) w=${OPT_RESIZE%%[!0-9]*} ;;
   esac
@@ -60,8 +62,10 @@ rt_rasterize_svg() {
 }
 
 rt_try_im() {
-  local src=$1 out=$2 fmt=$3
+  local src out fmt=$3
   local -a a=()
+  src=$(safe_path "$1")
+  out=$(safe_path "$2")
   detect_magick >/dev/null 2>&1 || return 1
   rm -f -- "$out" 2>/dev/null
 
@@ -94,7 +98,9 @@ rt_try_im() {
 }
 
 rt_try_specialist() {
-  local src=$1 out=$2 fmt=$3 ext
+  local src out fmt=$3 ext q
+  src=$(safe_path "$1")
+  out=$(safe_path "$2")
   ext=$(file_ext "$src")
   rm -f -- "$out" 2>/dev/null
   case $fmt in
@@ -108,7 +114,17 @@ rt_try_specialist() {
       [ -z "${OPT_RESIZE-}" ] || return 1
       case $ext in png|jpg) ;; *) return 1 ;; esac
       have avifenc || return 1
-      avifenc --min 0 --max 63 --speed 6 "$src" "$out" >/dev/null 2>&1
+      # avifenc counts down from 63 (the worst) to 0 (the best), while the
+      # --quality option counts up from 1 to 100: translate it, otherwise
+      # the requested quality is silently ignored.
+      q=${OPT_QUALITY:-60}
+      case $q in
+        ''|*[!0-9]*) q=60 ;;
+      esac
+      q=$(( (q * 63 + 50) / 100 ))
+      [ "$q" -lt 0 ] && q=0
+      [ "$q" -gt 63 ] && q=63
+      avifenc --min 0 --max "$q" --speed 6 "$src" "$out" >/dev/null 2>&1
       ;;
     pdf)
       have img2pdf || return 1
@@ -121,11 +137,16 @@ rt_try_specialist() {
 }
 
 rt_try_ffmpeg() {
-  local src=$1 out=$2 fmt=$3 sc
+  local src out fmt=$3 sc
   local -a a=()
+  src=$(safe_path "$1")
+  out=$(safe_path "$2")
   have ffmpeg || return 1
   rm -f -- "$out" 2>/dev/null
-  a+=(-nostdin -hide_banner -loglevel error -y -i "$src")
+  # Only local files and pipes: a name must never make FFmpeg fetch a URL
+  # or read a device.
+  a+=(-nostdin -hide_banner -loglevel error -y
+      -protocol_whitelist file,pipe -i "$src")
   if [ "${OPT_KEEP_METADATA:-0}" -eq 0 ]; then
     a+=(-map_metadata -1)
   fi
@@ -230,7 +251,8 @@ convert_one() {
         ;;
       skip)
         if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
-          printf 'would skip: %s (target exists: %s)\n' "$src" "$out"
+          printf 'would skip: %s (target exists: %s)\n' \
+            "$(sanitize_display "$src")" "$(sanitize_display "$out")"
         else
           log_info "$(basename -- "$src") skipped (target exists: $out)"
           EGOMAT_SKIPPED=$((EGOMAT_SKIPPED + 1))
@@ -238,7 +260,11 @@ convert_one() {
         return 0
         ;;
       rename)
-        out=$(unique_path "$out")
+        out=$(unique_path "$out") || {
+          log_error "cannot find a free name for: $src"
+          EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+          return 1
+        }
         decision="unique rename (target exists)"
         ;;
     esac
@@ -263,7 +289,9 @@ convert_one() {
     if [ ! -d "$dir" ]; then
       decision="$decision; create directory $dir"
     fi
-    printf 'would %s: %s -> %s (%s; %s)\n' "$kind" "$src" "$out" "$op" "$decision"
+    printf 'would %s: %s -> %s (%s; %s)\n' "$kind" \
+      "$(sanitize_display "$src")" "$(sanitize_display "$out")" \
+      "$(sanitize_display "$op")" "$(sanitize_display "$decision")"
     return 0
   fi
 
@@ -608,9 +636,9 @@ cmd_info() {
     dims=$(img_dims "$f")
     fmt=$(file_ext "$f")
     sz=$(fsize "$f")
-    printf '%s\n' "$f"
-    printf '  format : %s\n' "${fmt:-unknown}"
-    printf '  pixels : %s\n' "${dims:-unknown}"
+    printf '%s\n' "$(sanitize_display "$f")"
+    printf '  format : %s\n' "$(sanitize_display "${fmt:-unknown}")"
+    printf '  pixels : %s\n' "$(sanitize_display "${dims:-unknown}")"
     printf '  size   : %s (%s)\n' "$sz" "$(human "$sz")"
   done
 }

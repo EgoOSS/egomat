@@ -49,7 +49,7 @@ img_dims() {
     fi
   fi
   if [ -z "$out" ] && have ffprobe; then
-    out=$(ffprobe -v error -select_streams v:0 \
+    out=$(ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 \
       -show_entries stream=width,height -of csv=p=0 "$f" 2>/dev/null)
     out=${out%%$'\n'*}
     out=${out//,/ }

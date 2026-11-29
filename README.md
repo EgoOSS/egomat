@@ -315,6 +315,28 @@ available; PNG only uses lossy quantization when `pngquant` is installed. Keep
 optimization backends strip metadata; removing an ICC profile can affect
 color-managed display even when the pixel data is preserved.
 
+## File names and safety
+
+A file name is data, never an instruction. Every backend receives a plain
+local path, so a name cannot make a tool fetch a URL, run a script, or
+expand a wildcard:
+
+- names that start with `-`, `!`, `(`, `)`, `@`, or `|`, and names whose
+  first path element carries a colon (`http:`, `label:`, `msl:`, …), are
+  read as the local files they are;
+- a file whose name is not a known image name (`.png`, `.jpg`, `.webp`, …)
+  is copied to a temporary file without an extension, so the format comes
+  from the content of the file and never from its name. A mislabelled
+  image therefore still converts;
+- FFmpeg and FFprobe are restricted to local files and pipes;
+- control characters are removed from names before they reach the
+  terminal, so a name cannot repaint the screen or forge a log line.
+
+Optimizing a symbolic link writes through the link to the file it points
+at: the link itself survives, and the mode of the original file is kept.
+The installer replaces a symbolic link planted in the install tree instead
+of writing through it.
+
 ## Dependencies and capabilities
 
 Egomat requires Bash 4.2+ and common GNU/Linux command-line utilities. It does

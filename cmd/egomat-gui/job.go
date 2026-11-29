@@ -27,6 +27,24 @@ type job struct {
 
 var geometryRe = regexp.MustCompile(`^[0-9xX!<>%^]+$`)
 
+// validSuffix mirrors the CLI's suffix_is_safe: a suffix becomes part of
+// the output file name, so it must not carry a path separator or a
+// control character.
+func validSuffix(s string) bool {
+	return !strings.ContainsAny(s, "/\x00\n\r\t")
+}
+
+// validFormat and validLevel keep the values the window offers the same
+// ones the CLI accepts; anything else is refused before a job is started.
+var validFormats = map[string]bool{
+	"png": true, "jpg": true, "webp": true, "avif": true, "gif": true,
+	"bmp": true, "tiff": true, "ico": true, "pdf": true,
+}
+
+var validLevels = map[string]bool{
+	"light": true, "balanced": true, "aggressive": true,
+}
+
 // validGeometry mirrors the CLI's check_geometry: only geometry
 // characters, at least one digit, and bounded in length, so nonsense
 // never reaches the backends.
@@ -92,6 +110,34 @@ func imagesIn(dir string) []string {
 		}
 	}
 	return out
+}
+
+// validate reports the first problem with the job settings, or an empty
+// string when they are acceptable.
+func (j *job) validate() string {
+	switch j.action {
+	case "convert":
+		if !validFormats[strings.ToLower(j.format)] {
+			return "choose a supported target format"
+		}
+	case "optimize":
+		if j.level != "" && !validLevels[strings.ToLower(j.level)] {
+			return "choose light, balanced, or aggressive"
+		}
+	case "resize":
+		if j.geometry == "" {
+			return "enter a size first, for example 1920 or 1920x1080"
+		}
+		if !validGeometry(j.geometry) {
+			return "size may only contain digits, x, !, <, >, ^ and %"
+		}
+	default:
+		return "choose an action first"
+	}
+	if !validSuffix(j.suffix) {
+		return "the suffix must not contain '/'"
+	}
+	return ""
 }
 
 func (j *job) args() []string {

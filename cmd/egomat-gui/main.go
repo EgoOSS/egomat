@@ -404,14 +404,11 @@ func (g *gui) currentJob() (*job, string) {
 		j.action = "optimize"
 	case "Resize":
 		j.action = "resize"
-		if j.geometry == "" {
-			return nil, "enter a size first, for example 1920 or 1920x1080"
-		}
-		if !validGeometry(j.geometry) {
-			return nil, "size may only contain digits, x, !, <, >, ^ and %"
-		}
 	default:
 		return nil, "choose an action first"
+	}
+	if problem := j.validate(); problem != "" {
+		return nil, problem
 	}
 	return j, ""
 }

@@ -335,6 +335,42 @@ check "concurrent converts keep both outputs" bash -c \
 check "concurrent convert leaves no temporaries" bash -c \
   "! ls '$conc'/'.egomat-'* >/dev/null 2>&1"
 
+# --- untrusted names --------------------------------------------------------
+# A file name is data, never a command. ImageMagick reads "@list" as a
+# file of image names and takes the coder for a file from its extension
+# ("payload.phps"), so a name like that must not decide what is read.
+untrusted="$TMP/untrusted"
+mkdir -p -- "$untrusted"
+cp -- "$TMP/photo.png" "$untrusted/@photo.png"
+cp -- "$TMP/photo.png" "$untrusted/msl:photo.png"
+cp -- "$TMP/photo.png" "$untrusted/payload.phps"
+check "a name starting with @ is read as a file" bash -c \
+  "'$EGOMAT' convert -f webp -o '$untrusted/out' '$untrusted/@photo.png' >/dev/null 2>&1 &&
+   test -s '$untrusted/out/@photo.webp'"
+check "a name with a coder prefix is read as a file" bash -c \
+  "'$EGOMAT' convert -f webp -o '$untrusted/out2' '$untrusted/msl:photo.png' >/dev/null 2>&1 &&
+   test -s '$untrusted/out2/msl:photo.webp'"
+check "a name with a scripting extension is read from its content" bash -c \
+  "'$EGOMAT' convert -f webp -o '$untrusted/out3' '$untrusted/payload.phps' >/dev/null 2>&1 &&
+   test -s '$untrusted/out3/payload.webp'"
+check "info reads a name with a coder prefix" bash -c \
+  "'$EGOMAT' info '$untrusted/msl:photo.png' | grep -q 'pixels : 640 480'"
+
+# A symbolic link is optimized through its target: the link itself must
+# survive the run.
+ln -s -- "$TMP/photo.jpg" "$untrusted/link.jpg"
+check "optimizing a symlink keeps the link" bash -c \
+  "'$EGOMAT' optimize -l light --force '$untrusted/link.jpg' >/dev/null 2>&1 &&
+   test -L '$untrusted/link.jpg'"
+
+# A file name may carry escape sequences; they must not reach the
+# terminal as escape sequences.
+escname="$untrusted/$(printf 'esc\033[31mred.png')"
+cp -- "$TMP/photo.png" "$escname"
+check "log output drops control characters" bash -c \
+  "'$EGOMAT' convert -f webp -o '$untrusted/out4' '$escname' >'$untrusted/log.txt' 2>&1;
+   tr -d '\\033' <'$untrusted/log.txt' | cmp -s - '$untrusted/log.txt'"
+
 # --- conversion ------------------------------------------------------------
 check "png -> webp" "$EGOMAT" convert -f webp "$TMP/photo.png"
 check "webp exists" test -s "$TMP/photo.webp"
@@ -550,6 +586,14 @@ else
   echo "  skip jpg optimisation (no JPEG optimiser installed)"
 fi
 
+# An in-place optimisation writes a fresh file over the original; the
+# mode of the original must survive that.
+"$IM" "$TMP/photo.png" "$TMP/mode.bmp" 2>/dev/null
+chmod 644 -- "$TMP/mode.bmp"
+check "optimize keeps the mode of the original" bash -c \
+  "'$EGOMAT' optimize -l aggressive --force '$TMP/mode.bmp' >/dev/null 2>&1 &&
+   [ \"\$(stat -c %a '$TMP/mode.bmp')\" = 644 ]"
+
 if "$EGOMAT" formats 2>/dev/null | grep -q 'oxipng\s*yes\|optipng\s*yes\|zopflipng\s*yes\|pngquant\s*yes'; then
   check "optimize to outdir" "$EGOMAT" optimize -l light -o "$TMP/opt" "$TMP/photo.png"
   check "optimized copy exists" test -s "$TMP/opt/photo.png"
@@ -646,6 +690,19 @@ check "uninstall" "$ROOT/uninstall.sh" --prefix "$FAKE"
 check "uninstall removed the launcher" test ! -e "$FAKE/bin/egomat"
 check "uninstall preserved pre-existing Egomat script" test -s \
   "$FAKE/share/nautilus/scripts/Egomat/custom-script"
+
+# A symbolic link planted where the installer writes must not redirect
+# the write to a file outside the install tree.
+LINKED="$TMP/linked"
+mkdir -p -- "$LINKED/share/applications" "$LINKED/outside"
+printf 'do not touch\n' >"$LINKED/outside/target.txt"
+ln -s -- "$LINKED/outside/target.txt" "$LINKED/share/applications/egomat.desktop"
+check "installer replaces a symlink at the destination" \
+  "$ROOT/install.sh" --prefix "$LINKED" --no-kde --no-freedesktop
+check "installer did not write through the symlink" bash -c \
+  "grep -q 'do not touch' '$LINKED/outside/target.txt'"
+check "installer wrote a real file at the destination" bash -c \
+  "test -f '$LINKED/share/applications/egomat.desktop' && ! test -L '$LINKED/share/applications/egomat.desktop'"
 
 echo
 if [ "$fails" -eq 0 ]; then

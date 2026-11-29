@@ -12,20 +12,20 @@ EGOMAT_LOG_LEVEL=${EGOMAT_LOG_LEVEL:-normal}
 
 log_info() {
   [ "$EGOMAT_LOG_LEVEL" = quiet ] && return 0
-  printf 'egomat: %s\n' "$*" >&2
+  printf 'egomat: %s\n' "$(sanitize_display "$*")" >&2
 }
 
 log_verbose() {
   [ "$EGOMAT_LOG_LEVEL" = verbose ] || return 0
-  printf 'egomat: %s\n' "$*" >&2
+  printf 'egomat: %s\n' "$(sanitize_display "$*")" >&2
 }
 
 log_warn() {
-  printf 'egomat: warning: %s\n' "$*" >&2
+  printf 'egomat: warning: %s\n' "$(sanitize_display "$*")" >&2
 }
 
 log_error() {
-  printf 'egomat: error: %s\n' "$*" >&2
+  printf 'egomat: error: %s\n' "$(sanitize_display "$*")" >&2
 }
 
 die() {
@@ -46,15 +46,39 @@ have() {
   command -v -- "$1" >/dev/null 2>&1
 }
 
-# Prefix "./" to a path that an external tool could otherwise parse as an
-# option (ffprobe, pngquant, gifsicle, svgo, ...) or, for find, as the start
-# of an expression ("(", "!", ")"). Every backend accepts the prefixed
-# form unchanged.
+# Prefix "./" to a path that an external tool could otherwise read as
+# something other than a plain local file:
+#
+#   * an option (ffprobe, pngquant, gifsicle, svgo, ...), or, for find, the
+#     start of an expression ("(", "!", ")")
+#   * a protocol or coder prefix in the first path segment ("http:",
+#     "https:", "file:", "label:", "msl:", "concat:", ...): ImageMagick
+#     and FFmpeg read such a name as a URL, a script, or a stream instead
+#     of a file
+#   * an ImageMagick file list ("@list") or pipe ("|command")
+#
+# The prefixed form names the same file, so every backend accepts it.
 safe_path() {
-  case $1 in
-    -*|!*|\(*|\)*) printf './%s\n' "$1" ;;
-    *)             printf '%s\n' "$1" ;;
+  local p=$1 first
+  case $p in
+    -*|!*|\(*|\)*|@*|'|'*)
+      printf './%s\n' "$p"
+      return 0
+      ;;
   esac
+  first=${p%%/*}
+  case $first in
+    *:*) printf './%s\n' "$p" ;;
+    *)   printf '%s\n' "$p" ;;
+  esac
+}
+
+# Print a string with the control characters removed. File names come from
+# the file system and end up in log lines, dry-run plans, and dialogs; a
+# name carrying escape sequences or newlines could otherwise rewrite the
+# terminal, hide text, or forge log lines.
+sanitize_display() {
+  printf '%s' "${1-}" | tr -d '\000-\037\177'
 }
 
 # True when -h/--help appears before any "--" separator. The separator
@@ -143,7 +167,9 @@ unique_path() {
     *.*) ext=".${base##*.}"; stem=${base%.*} ;;
     *)   ext="";             stem=$base ;;
   esac
-  while :; do
+  # The search is bounded: a directory full of numbered names must not
+  # keep the program looking forever.
+  while [ "$n" -le 10000 ]; do
     cand="$dir/$stem-$n$ext"
     if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
       printf '%s\n' "$cand"
@@ -151,6 +177,7 @@ unique_path() {
     fi
     n=$((n + 1))
   done
+  return 1
 }
 
 # Create $1 as an empty placeholder file, atomically. Fails when the path
@@ -283,6 +310,9 @@ read_file_list() {
     if [ "$EGOMAT_STDIN_LIST_USED" -eq 1 ]; then
       die "$cmd: standard input can only be listed once"
     fi
+    if [ -t 0 ]; then
+      die "$cmd: cannot read the file list from a terminal (pipe it in, or name a file)"
+    fi
     EGOMAT_STDIN_LIST_USED=1
     read_list_stream "$delim"
     return 0
@@ -333,7 +363,7 @@ expand_inputs() {
           EGOMAT_INPUT_FILES+=("$f")
         else
           if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
-            printf 'would skip: %s (not an image)\n' "$f"
+            printf 'would skip: %s (not an image)\n' "$(sanitize_display "$f")"
           else
             log_info "skipping (not an image): $f"
           fi
