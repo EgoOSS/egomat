@@ -541,11 +541,19 @@ expand_inputs() {
 # ---------------------------------------------------------------------------
 EGOMAT_CONVERTED=0
 EGOMAT_OPTIMIZED=0
+EGOMAT_UNCHANGED=0
 EGOMAT_SKIPPED=0
 EGOMAT_SKIPPED_INPUTS=0
 EGOMAT_FAILED=0
 EGOMAT_BYTES_IN=0
 EGOMAT_BYTES_OUT=0
+EGOMAT_OUTPUT_PATHS=()
+
+# Remember the output path of a file that was written, so the final
+# summary can list every output without re-scanning the batch.
+egomat_record_output() {
+  EGOMAT_OUTPUT_PATHS+=("$1")
+}
 
 track_sizes() {
   EGOMAT_BYTES_IN=$((EGOMAT_BYTES_IN + ${1:-0}))
@@ -557,18 +565,58 @@ saved_bytes() {
   if [ "$s" -gt 0 ]; then printf '%s\n' "$s"; else printf '0\n'; fi
 }
 
+# Print the signed integer percent change, (in-out)/in*100, rounded.
+# Empty when there is no byte total yet.
+saved_percent() {
+  if [ "$EGOMAT_BYTES_IN" -le 0 ]; then return 0; fi
+  LC_ALL=C awk -v i="$EGOMAT_BYTES_IN" -v o="$EGOMAT_BYTES_OUT" 'BEGIN {
+    p = (i - o) * 100.0 / i
+    if (p >= 0) printf "%d", int(p + 0.5)
+    else        printf "%d", -int(-p + 0.5)
+  }'
+}
+
+# One no-leading-text size clause for a written-files count: saved bytes
+# and percentage when the outputs are smaller, total sizes and growth
+# when they are larger, or the totals when the sizes match. The caller
+# supplies the count and the verb. Prints nothing when no size total
+# has been tracked yet.
+size_clause() {
+  local _count=$1 _what=$2 s p ap
+  if [ "$EGOMAT_BYTES_IN" -le 0 ]; then
+    printf '%d file(s) %s' "$_count" "$_what"
+    return 0
+  fi
+  s=$(saved_bytes)
+  p=$(saved_percent)
+  if [ "$EGOMAT_BYTES_OUT" -lt "$EGOMAT_BYTES_IN" ]; then
+    if [ "$p" -gt 0 ]; then
+      printf '%d file(s) %s, %s saved (%d%%)' "$_count" "$_what" "$(human "$s")" "$p"
+    else
+      printf '%d file(s) %s, %s saved (<1%%)' "$_count" "$_what" "$(human "$s")"
+    fi
+  elif [ "$EGOMAT_BYTES_OUT" -gt "$EGOMAT_BYTES_IN" ]; then
+    ap=$((-p))
+    if [ "$ap" -gt 0 ]; then
+      printf '%d file(s) %s, %s -> %s (%d%% larger)' "$_count" "$_what" "$(human "$EGOMAT_BYTES_IN")" "$(human "$EGOMAT_BYTES_OUT")" "$ap"
+    else
+      printf '%d file(s) %s, %s -> %s (<1%% larger)' "$_count" "$_what" "$(human "$EGOMAT_BYTES_IN")" "$(human "$EGOMAT_BYTES_OUT")"
+    fi
+  else
+    printf '%d file(s) %s, %s -> %s (same size)' "$_count" "$_what" "$(human "$EGOMAT_BYTES_IN")" "$(human "$EGOMAT_BYTES_OUT")"
+  fi
+}
+
 report_text() {
-  local t="" s
+  local t="" out
   if [ "$EGOMAT_CONVERTED" -gt 0 ]; then
-    t="$t$(printf '%d file(s) converted' "$EGOMAT_CONVERTED")"$'\n'
+    t="$t$(size_clause "$EGOMAT_CONVERTED" converted)"$'\n'
   fi
   if [ "$EGOMAT_OPTIMIZED" -gt 0 ]; then
-    s=$(saved_bytes)
-    if [ "$s" -gt 0 ]; then
-      t="$t$(printf '%d file(s) optimized, %s saved' "$EGOMAT_OPTIMIZED" "$(human "$s")")"$'\n'
-    else
-      t="$t$(printf '%d file(s) optimized' "$EGOMAT_OPTIMIZED")"$'\n'
-    fi
+    t="$t$(size_clause "$EGOMAT_OPTIMIZED" optimized)"$'\n'
+  fi
+  if [ "$EGOMAT_UNCHANGED" -gt 0 ]; then
+    t="$t$(printf '%d file(s) unchanged' "$EGOMAT_UNCHANGED")"$'\n'
   fi
   if [ "$EGOMAT_SKIPPED_INPUTS" -gt 0 ]; then
     t="$t$(printf '%d input(s) skipped (not an image)' "$EGOMAT_SKIPPED_INPUTS")"$'\n'
@@ -579,6 +627,12 @@ report_text() {
   if [ "$EGOMAT_FAILED" -gt 0 ]; then
     t="$t$(printf '%d file(s) failed' "$EGOMAT_FAILED")"$'\n'
   fi
+  if [ "${#EGOMAT_OUTPUT_PATHS[@]}" -gt 0 ]; then
+    t="$t"'outputs:'$'\n'
+    for out in "${EGOMAT_OUTPUT_PATHS[@]}"; do
+      t="$t  $(sanitize_display "$out")"$'\n'
+    done
+  fi
   printf '%s' "$t"
 }
 
@@ -586,8 +640,8 @@ report_text() {
 # second; nothing otherwise, so quick jobs stay quiet.
 duration_text() {
   local n
-  n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_SKIPPED +
-       EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
+  n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_UNCHANGED +
+       EGOMAT_SKIPPED + EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
   [ "$n" -gt 0 ] || return 0
   LC_ALL=C awk -v a="$EGOMAT_START" -v b="$(egomat_now)" 'BEGIN {
     s = b - a
