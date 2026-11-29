@@ -670,8 +670,8 @@ check "bash completion suggests --fail-fast" bash -c "
 
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the
-# converted/optimized/unchanged/skipped/failed counts with saved bytes
-# and percentage savings; --quiet suppresses it entirely.
+# converted/optimized/already optimal/not smaller/skipped/failed counts
+# with saved bytes and percentage savings; --quiet suppresses it entirely.
 sum="$TMP/summary"
 mkdir -p -- "$sum/in"
 cp -- "$TMP/photo.png" "$sum/in/a.png"
@@ -694,8 +694,10 @@ for tool in oxipng optipng zopflipng pngquant; do
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$sumfake/$tool"
   chmod +x "$sumfake/$tool"
 done
-check "not-smaller optimize counts as unchanged" bash -c \
-  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) unchanged' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "not-smaller optimize copy counts as not smaller" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/c.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light -o '$sum/optout' '$sum/in/c.png' >'$sum/logopt.txt' 2>&1; grep -q '1 file(s) not smaller' '$sum/logopt.txt' && ! grep -q 'file(s) already optimal' '$sum/logopt.txt' && ! grep -q 'file(s) optimized' '$sum/logopt.txt' && ! test -e '$sum/optout/c.png'"
+check "in-place not-smaller optimize counts as already optimal" bash -c \
+  "cp '$TMP/photo.png' '$sum/in/e.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light '$sum/in/e.png' >'$sum/logopt3.txt' 2>&1; grep -q '1 file(s) already optimal' '$sum/logopt3.txt' && ! grep -q 'file(s) not smaller' '$sum/logopt3.txt' && ! grep -q 'file(s) optimized' '$sum/logopt3.txt'"
 check "forced same-size optimize lists its output" bash -c \
   "cp '$TMP/photo.png' '$sum/in/d.png' && env PATH='$sumfake':\"\$PATH\" '$EGOMAT' optimize -l light --force -o '$sum/optout2' '$sum/in/d.png' >'$sum/logopt2.txt' 2>&1; grep -q 'same size' '$sum/logopt2.txt' && grep -q '^outputs:$' '$sum/logopt2.txt'"
 # Enlarging a tiny image must report growth, not savings.

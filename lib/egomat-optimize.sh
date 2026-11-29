@@ -700,10 +700,11 @@ optimize_one() {
     [ "$claimed" -eq 1 ] && egomat_remove_claim "$target"
     if [ "$target" = "$src" ]; then
       log_info "$(basename -- "$src") is already optimal ($(human "$before"))"
+      EGOMAT_ALREADY_OPTIMAL=$((EGOMAT_ALREADY_OPTIMAL + 1))
     else
-      log_info "$(basename -- "$src") was not written (result is not smaller)"
+      log_info "$(basename -- "$src") not smaller (no file written)"
+      EGOMAT_NOT_SMALLER=$((EGOMAT_NOT_SMALLER + 1))
     fi
-    EGOMAT_UNCHANGED=$((EGOMAT_UNCHANGED + 1))
     return 0
   fi
 

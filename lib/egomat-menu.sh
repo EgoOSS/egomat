@@ -98,9 +98,9 @@ Global options (before the command):
 
 Batches of more than one file prefix each per-file message with its
 position, "[3/12]". The closing summary lists every written output
-path, the converted/optimized/unchanged/skipped/failed counts with
-saved bytes and percentage savings, and the elapsed time for runs
-that take a second or more.
+path, the converted/optimized/already optimal/not smaller/
+skipped/failed counts with saved bytes and percentage savings, and
+the elapsed time for runs that take a second or more.
 
 Examples:
   $EGOMAT_NAME convert -f webp -q 80 -- *.png
@@ -187,8 +187,8 @@ Behaviour:
   for a lossless target (png, gif, bmp, tiff, ico) is warned about, not
   applied. With several input files, each per-file message is prefixed
   "[i/N]". The closing summary lists every written output path, the
-  converted/unchanged/skipped/failed counts with saved bytes and
-  percentage savings, and the elapsed time. A failure does not stop
+  converted/skipped/failed counts with saved bytes and percentage
+  savings, and the elapsed time. A failure does not stop
   the batch by default: the remaining inputs are attempted and all
   failures appear in the summary. --fail-fast stops after the first
   failure and reports how many inputs were left unprocessed; skipped
@@ -267,11 +267,13 @@ Behaviour:
   still readable as an image, and smaller than the input. Without
   --force, an empty, unreadable, equal, or larger candidate is discarded
   and the source stays unchanged; with --outdir/--suffix no output file
-  is written in that case. A discarded candidate counts as unchanged,
-  not optimized. With several input files, each per-file message is
-  prefixed "[i/N]". The closing summary lists every written output
-  path, the optimized/unchanged/skipped/failed counts with saved
-  bytes and percentage savings, and the elapsed time.
+  is written in that case. A discarded candidate counts as
+  "already optimal" for in-place optimization or "not smaller" for
+  an output copy, never as optimized. With several input files, each
+  per-file message is prefixed "[i/N]". The closing summary lists
+  every written output path, the optimized/already optimal/not
+  smaller/skipped/failed counts with saved bytes and percentage
+  savings, and the elapsed time.
   A failure does not stop the batch by default; --fail-fast stops after
   the first failure and reports how many inputs were left unprocessed.
   With --recursive, a directory argument is an

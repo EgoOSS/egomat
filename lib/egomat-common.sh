@@ -541,7 +541,8 @@ expand_inputs() {
 # ---------------------------------------------------------------------------
 EGOMAT_CONVERTED=0
 EGOMAT_OPTIMIZED=0
-EGOMAT_UNCHANGED=0
+EGOMAT_ALREADY_OPTIMAL=0
+EGOMAT_NOT_SMALLER=0
 EGOMAT_SKIPPED=0
 EGOMAT_SKIPPED_INPUTS=0
 EGOMAT_FAILED=0
@@ -615,8 +616,11 @@ report_text() {
   if [ "$EGOMAT_OPTIMIZED" -gt 0 ]; then
     t="$t$(size_clause "$EGOMAT_OPTIMIZED" optimized)"$'\n'
   fi
-  if [ "$EGOMAT_UNCHANGED" -gt 0 ]; then
-    t="$t$(printf '%d file(s) unchanged' "$EGOMAT_UNCHANGED")"$'\n'
+  if [ "$EGOMAT_ALREADY_OPTIMAL" -gt 0 ]; then
+    t="$t$(printf '%d file(s) already optimal' "$EGOMAT_ALREADY_OPTIMAL")"$'\n'
+  fi
+  if [ "$EGOMAT_NOT_SMALLER" -gt 0 ]; then
+    t="$t$(printf '%d file(s) not smaller' "$EGOMAT_NOT_SMALLER")"$'\n'
   fi
   if [ "$EGOMAT_SKIPPED_INPUTS" -gt 0 ]; then
     t="$t$(printf '%d input(s) skipped (not an image)' "$EGOMAT_SKIPPED_INPUTS")"$'\n'
@@ -640,8 +644,8 @@ report_text() {
 # second; nothing otherwise, so quick jobs stay quiet.
 duration_text() {
   local n
-  n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_UNCHANGED +
-       EGOMAT_SKIPPED + EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
+  n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_ALREADY_OPTIMAL +
+       EGOMAT_NOT_SMALLER + EGOMAT_SKIPPED + EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
   [ "$n" -gt 0 ] || return 0
   LC_ALL=C awk -v a="$EGOMAT_START" -v b="$(egomat_now)" 'BEGIN {
     s = b - a
