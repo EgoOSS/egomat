@@ -592,6 +592,51 @@ check "empty files-from value is refused" bash -c \
 check "standard input can only be listed once" bash -c \
   "! printf '%s\n' '$lists/a.png' | '$EGOMAT' convert -f webp --files-from - --files-from - -o '$lists/out7' >/dev/null 2>&1"
 
+# --- fail fast -------------------------------------------------------------
+ff="$TMP/failfast"
+mkdir -p -- "$ff"
+cp -- "$TMP/photo.png" "$ff/a.png"
+cp -- "$TMP/photo.jpg" "$ff/b.jpg"
+printf '%s\n' "$ff/a.png" "$ff/missing.png" "$ff/b.jpg" >"$ff/list.txt"
+printf '%s\n' "$ff/missing.png" "$ff/a.png" >"$ff/list-first.txt"
+
+check "batch keeps going after a failure by default" bash -c \
+  "! '$EGOMAT' convert -f webp --files-from '$ff/list.txt' -o '$ff/all' >/dev/null 2>&1 &&
+   test -s '$ff/all/a.webp' && test -s '$ff/all/b.webp'"
+check "fail-fast stops at the first failure" bash -c \
+  "! '$EGOMAT' convert -f webp --fail-fast --files-from '$ff/list.txt' -o '$ff/stop' >/dev/null 2>&1 &&
+   test -s '$ff/stop/a.webp' && ! test -e '$ff/stop/b.webp'"
+check "fail-fast stops before the first success too" bash -c \
+  "! '$EGOMAT' convert -f webp --fail-fast --files-from '$ff/list-first.txt' -o '$ff/stop-first' >/dev/null 2>&1 &&
+   ! test -e '$ff/stop-first'"
+check "fail-fast names the unprocessed inputs" bash -c \
+  "'$EGOMAT' convert -f webp --fail-fast --files-from '$ff/list.txt' -o '$ff/msg' >/dev/null 2>'$ff/err.txt';
+   grep -q '1 input(s) not processed' '$ff/err.txt'"
+check "fail-fast dry run writes nothing" bash -c \
+  "! '$EGOMAT' convert --dry-run --fail-fast -f webp --files-from '$ff/list.txt' -o '$ff/dry' >/dev/null 2>&1 &&
+   ! test -e '$ff/dry'"
+mkdir -p -- "$ff/tree"
+cp -- "$TMP/photo.png" "$ff/tree/p.png"
+printf 'not an image\n' >"$ff/tree/notes.txt"
+check "skipped inputs do not trigger fail-fast" bash -c \
+  "'$EGOMAT' convert -f webp --fail-fast --recursive -o '$ff/tree-out' '$ff/tree' >/dev/null 2>&1 &&
+   test -s '$ff/tree-out/p.webp'"
+check "fail-fast works for optimize" bash -c \
+  "! '$EGOMAT' optimize --fail-fast --files-from '$ff/list-first.txt' -o '$ff/opt' >/dev/null 2>&1 &&
+   ! test -e '$ff/opt/a.png'"
+check "fail-fast works for resize" bash -c \
+  "! '$EGOMAT' resize 30 --fail-fast --files-from '$ff/list-first.txt' -o '$ff/rs' >/dev/null 2>&1 &&
+   ! test -e '$ff/rs/a.png'"
+check "help mentions --fail-fast" bash -c \
+  "'$EGOMAT' help convert | grep -q -- '--fail-fast' &&
+   '$EGOMAT' help optimize | grep -q -- '--fail-fast' &&
+   '$EGOMAT' help resize | grep -q -- '--fail-fast'"
+check "bash completion suggests --fail-fast" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --fail); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--fail-fast* ]]"
+
 # --- optimisation ----------------------------------------------------------
 # grep without -q reads the whole stream; -q exits on the first match,
 # the producer then dies of SIGPIPE, and "set -o pipefail" would make the

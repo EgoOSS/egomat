@@ -258,6 +258,17 @@ listed once per run. Use `--files-from0` when file names may contain
 newlines. A missing or unreadable list file stops the run before any file
 is processed.
 
+### Fail fast
+
+`convert`, `resize`, and `optimize` keep going after a failed input by
+default: every remaining file is attempted and the closing summary reports
+all failures. For scripts that need to stop as soon as something goes wrong,
+`--fail-fast` ends the batch after the first failed input. The command exits
+non-zero, the summary reports only the files handled so far, and a line on
+stderr says how many inputs were left unprocessed. Skipped inputs (non-images
+found by `--recursive` or outputs skipped by `--on-conflict skip`) and no-op
+results such as `already optimal` are not failures and do not stop the batch.
+
 ### Resize
 
 Resize writes a new file in the source format, with `-resized` added to the

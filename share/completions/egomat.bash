@@ -83,11 +83,11 @@ _egomat_complete() {
       "")
         opts="-h --help --quiet --verbose --no-ui --ui" ;;
       convert)
-        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
+        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --files-from --files-from0 --dry-run --fail-fast --quiet --verbose -h --help" ;;
       optimize)
-        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
+        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --files-from --files-from0 --dry-run --fail-fast --quiet --verbose -h --help" ;;
       resize)
-        opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --quiet --verbose -h --help" ;;
+        opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --fail-fast --quiet --verbose -h --help" ;;
       info)
         opts="--recursive --files-from --files-from0 --quiet --verbose -h --help" ;;
       install)

@@ -799,6 +799,7 @@ cmd_optimize() {
       --backup) OPT_BACKUP=1; shift ;;
       --force)  OPT_FORCE=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
+      --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
       --on-conflict)
         [ $# -ge 2 ] || die "option $1 needs a value"
         OPT_CONFLICT=$(norm_conflict "$2") ||
@@ -838,7 +839,10 @@ cmd_optimize() {
   EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
-    optimize_one "$f" || rc=1
+    if ! optimize_one "$f"; then
+      rc=1
+      egomat_fail_fast_stop optimize && break
+    fi
   done
   finish "$rc"
 }

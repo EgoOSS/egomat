@@ -79,6 +79,24 @@ die() {
 EGOMAT_DRY_RUN=${EGOMAT_DRY_RUN:-0}
 
 # ---------------------------------------------------------------------------
+# Fail-fast mode. A batch normally attempts every input and reports all
+# failures in the final summary. With --fail-fast, the first per-file failure
+# stops the batch. Skipped inputs and successful no-ops are not failures.
+# ---------------------------------------------------------------------------
+EGOMAT_FAIL_FAST=${EGOMAT_FAIL_FAST:-0}
+
+# Call right after a per-file handler records a failure. Returns true when the
+# batch should stop, and says how many inputs will be left unprocessed.
+egomat_fail_fast_stop() {
+  [ "$EGOMAT_FAIL_FAST" -eq 1 ] || return 1
+  local remaining=$((EGOMAT_BATCH_TOTAL - EGOMAT_BATCH_INDEX))
+  if [ "$remaining" -gt 0 ]; then
+    log_error "${1:-batch}: stopping after the first failure (--fail-fast); $remaining input(s) not processed"
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # Capability probing
 # ---------------------------------------------------------------------------
 have() {

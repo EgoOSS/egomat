@@ -45,6 +45,7 @@ Convert options:
       --files-from0 F  like --files-from, but NUL-delimited (for names
                        containing newlines)
       --dry-run        show the plan and write nothing
+      --fail-fast      stop the batch after the first failed file
 
 Optimize options:
   -l, --level LEVEL    light | balanced | aggressive  (default: balanced)
@@ -60,6 +61,7 @@ Optimize options:
       --files-from0 F  like --files-from, but NUL-delimited (for names
                        containing newlines)
       --dry-run        show the plan and write nothing
+      --fail-fast      stop the batch after the first failed file
 
 Resize options:
   -q, --quality N      quality 1-100 for lossy re-encode (jpg, webp, avif)
@@ -74,6 +76,7 @@ Resize options:
       --files-from0 F  like --files-from, but NUL-delimited (for names
                        containing newlines)
       --dry-run        show the plan and write nothing
+      --fail-fast      stop the batch after the first failed file
 
 Info options:
       --recursive      accept directories; list the image files inside
@@ -165,6 +168,9 @@ Options:
                        survive intact
       --dry-run        print the planned input, output, operation, and
                        conflict decision for each file and write nothing
+      --fail-fast      stop the batch after the first failed file;
+                       by default every input is attempted, even after a
+                       failure, and all failures are reported at the end
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -177,7 +183,11 @@ Behaviour:
   stripped by default where the backend supports it. A quality request
   for a lossless target (png, gif, bmp, tiff, ico) is warned about, not
   applied. With several input files, each per-file message is prefixed
-  "[i/N]" and the summary adds the elapsed time. With --recursive,
+  "[i/N]" and the summary adds the elapsed time. A failure does not stop
+  the batch by default: the remaining inputs are attempted and all
+  failures appear in the summary. --fail-fast stops after the first
+  failure and reports how many inputs were left unprocessed; skipped
+  inputs are not failures. With --recursive,
   a directory argument is an error without the flag; with it, nested
   images are converted and skipped non-images are reported in the final
   summary as skipped inputs, never as failures. Use "--" before
@@ -193,6 +203,7 @@ Examples:
   $EGOMAT_NAME convert -f webp --on-conflict skip -- *.jpg
   $EGOMAT_NAME convert -f webp --delete-source photo.jpg
   $EGOMAT_NAME convert --dry-run -f webp photo.jpg
+  $EGOMAT_NAME convert -f webp --fail-fast --files-from list.txt
   $EGOMAT_NAME convert -f webp --recursive -o web -- photos/
   $EGOMAT_NAME convert -f webp --files-from list.txt
   printf '%s\n' photo.jpg | $EGOMAT_NAME convert -f png --files-from -
@@ -238,6 +249,9 @@ Options:
       --files-from0 FILE like --files-from, but NUL-separated
       --dry-run        print the planned input, output, and replacement
                        decision for each file and write nothing
+      --fail-fast      stop the batch after the first failed file;
+                       by default every input is attempted, even after a
+                       failure, and all failures are reported at the end
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -250,6 +264,8 @@ Behaviour:
   and the source stays unchanged; with --outdir/--suffix no output file
   is written in that case. With several input files, each per-file
   message is prefixed "[i/N]" and the summary adds the elapsed time.
+  A failure does not stop the batch by default; --fail-fast stops after
+  the first failure and reports how many inputs were left unprocessed.
   With --recursive, a directory argument is an
   error without the flag; with it, nested images are optimized and
   skipped non-images are reported as skipped inputs, never as failures.
@@ -264,6 +280,7 @@ Examples:
   $EGOMAT_NAME optimize -l light -o optimized -- photo.jpg
   $EGOMAT_NAME optimize -l light --backup photo.png photo2.jpg
   $EGOMAT_NAME optimize --dry-run --backup photo.jpg
+  $EGOMAT_NAME optimize --fail-fast --files-from list.txt
   $EGOMAT_NAME optimize -l light --recursive -o optimized -- photos/
   $EGOMAT_NAME optimize --files-from list.txt
   $EGOMAT_NAME help optimize
@@ -314,6 +331,9 @@ Options:
       --files-from0 FILE like --files-from, but NUL-separated
       --dry-run        print the planned input, output, and conflict
                        decision for each file and write nothing
+      --fail-fast      stop the batch after the first failed file;
+                       by default every input is attempted, even after a
+                       failure, and all failures are reported at the end
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -325,7 +345,9 @@ Behaviour:
   a lossy source (jpg, webp, avif) can lose a little more quality;
   --quality keeps that under control. With several input files, each
   per-file message is prefixed "[i/N]" and the summary adds the elapsed
-  time. With --recursive, a directory
+  time. A failure does not stop the batch by default; --fail-fast stops
+  after the first failure and reports how many inputs were left
+  unprocessed. With --recursive, a directory
   argument is an error without the flag; with it, nested images are
   resized and skipped non-images are reported as skipped inputs, never
   as failures. The FFmpeg fallback translates
@@ -342,6 +364,7 @@ Examples:
   $EGOMAT_NAME resize 200 -o thumbs -- photo.png
   $EGOMAT_NAME resize 200 --suffix -small -- photo.png
   $EGOMAT_NAME resize --dry-run 1600 -- photo.jpg
+  $EGOMAT_NAME resize 200 --fail-fast --files-from list.txt
   $EGOMAT_NAME resize 200 --recursive -o thumbs -- photos/
   $EGOMAT_NAME resize 200 --files-from list.txt
   $EGOMAT_NAME help resize

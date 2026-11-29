@@ -565,6 +565,7 @@ cmd_convert() {
       --delete-source) OPT_DELETE_SOURCE=1; shift ;;
       --recursive)     OPT_RECURSIVE=1; shift ;;
       --dry-run)       EGOMAT_DRY_RUN=1; shift ;;
+      --fail-fast)     EGOMAT_FAIL_FAST=1; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
@@ -615,7 +616,10 @@ cmd_convert() {
   EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
-    convert_one "$f" || rc=1
+    if ! convert_one "$f"; then
+      rc=1
+      egomat_fail_fast_stop convert && break
+    fi
   done
   finish "$rc"
 }
@@ -638,6 +642,7 @@ cmd_resize() {
       --verbose)   EGOMAT_LOG_LEVEL=verbose; shift ;;
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
+      --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
       --files-from|--files-from0)
         [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         take_file_list resize "$1" "$2"; shift 2 ;;
@@ -694,6 +699,7 @@ cmd_resize() {
         shift ;;
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
+      --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
@@ -740,6 +746,7 @@ cmd_resize() {
       log_error "cannot tell the format of $f"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       rc=1
+      egomat_fail_fast_stop resize && break
       continue
     fi
     # Resize writes the source format back out, so the source name must
@@ -749,6 +756,7 @@ cmd_resize() {
       log_error "cannot resize '$f': not a recognized image name"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       rc=1
+      egomat_fail_fast_stop resize && break
       continue
     fi
     case $OPT_FORMAT in
@@ -756,7 +764,10 @@ cmd_resize() {
         [ -n "$quality" ] && lossless_q=1
         ;;
     esac
-    convert_one "$f" || rc=1
+    if ! convert_one "$f"; then
+      rc=1
+      egomat_fail_fast_stop resize && break
+    fi
   done
   if [ "$lossless_q" -eq 1 ]; then
     log_warn "quality has no effect on png/gif/bmp/tiff/ico files in this batch"
