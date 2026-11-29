@@ -24,7 +24,10 @@ format_supported() {
 # Accept ImageMagick geometry: 1920, 1920x1080, 800x800!, 1920x>, x1080, 50% ...
 # Must have valid structure, positive non-zero dimensions, and stay short:
 # a size is handed to the backends verbatim, and a 300-character string of
-# punctuation is never a size.
+# punctuation is never a size. The magnitude is bounded as well: a
+# 20-digit width is never a size, and handing one to a backend would try
+# to allocate gigabytes of pixels. 100000 px per side (and 10000% upscale)
+# is far beyond any real image.
 check_geometry() {
   local g=${1-} core w h
   local shape='^([0-9]+%?([xX]([0-9]+%?)?)?|[xX][0-9]+%?)[!<>^]*$'
@@ -45,6 +48,15 @@ check_geometry() {
   esac
   if [ -n "$w" ] && [[ ! $w =~ [1-9] ]]; then return 1; fi
   if [ -n "$h" ] && [[ ! $h =~ [1-9] ]]; then return 1; fi
+  local cap=100000 n
+  case $g in *%*) cap=10000 ;; esac
+  for n in "$w" "$h"; do
+    [ -n "$n" ] || continue
+    while [ "${n#0}" != "$n" ]; do n=${n#0}; done
+    [ -n "$n" ] || n=0
+    [ "${#n}" -le 6 ] || return 1
+    [ "$((10#$n))" -le "$cap" ] || return 1
+  done
   return 0
 }
 

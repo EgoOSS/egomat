@@ -402,13 +402,17 @@ _opt_generic() {
   detect_magick >/dev/null 2>&1 || return 0
   # The format comes from the content of the file, not from its name: a
   # name that selects a scripting coder ("payload.msl") must never decide
-  # how the file is read or written.
+  # how the file is read or written. The same goes for page-description,
+  # metafile, and any other vector coder: reading one means handing the
+  # file to a delegate (Ghostscript, ...) or a bytecode interpreter,
+  # which a raster optimizer must never do. Those files stay unchanged.
   im_safe_source "$f"
   safe=$EGOMAT_IM_SOURCE
   format=$(im "${safe}[0]" -format '%m\n' info: 2>/dev/null) || { im_safe_cleanup; return 0; }
   format=${format%%$'\n'*}
   case $format in
-    ''|MSL|MVG|CAPTION|LABEL|PANGO|TEXT|XC|PATTERN|GRADIENT|PLASMA|VIDEO|VID)
+    ''|MSL|MVG|CAPTION|LABEL|PANGO|TEXT|XC|PATTERN|GRADIENT|PLASMA|VIDEO|VID|\
+    PS|PS2|PS3|EPS|EPSI|PDF|XPS|PCL|PTD|WMF|EMF|WMF2|EMF2|SVG|SVGS|WSVG)
       im_safe_cleanup
       return 0
       ;;

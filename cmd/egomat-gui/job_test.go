@@ -25,6 +25,7 @@ func TestValidSuffix(t *testing.T) {
 		{name: "tab rejected", in: "bad\tname", want: false},
 		{name: "escape rejected", in: "bad\x1bname", want: false},
 		{name: "del rejected", in: "bad\x7fname", want: false},
+		{name: "C1 control rejected", in: "bad\u009bname", want: false},
 	}
 
 	for _, tt := range tests {
@@ -86,6 +87,15 @@ func TestValidGeometry(t *testing.T) {
 		{name: "punctuation only rejected", in: "!!!", want: false},
 		{name: "modifiers only rejected", in: "<>", want: false},
 		{name: "overlong rejected", in: "1234567890123456789012345678901234567890", want: false},
+		{name: "max side accepted", in: "100000", want: true},
+		{name: "max sides accepted", in: "100000x100000", want: true},
+		{name: "max percent accepted", in: "10000%", want: true},
+		{name: "leading zeros accepted", in: "000100", want: true},
+		{name: "over-cap side rejected", in: "100001", want: false},
+		{name: "huge side rejected", in: "9999999999", want: false},
+		{name: "absurd side rejected", in: "99999999999999999999", want: false},
+		{name: "over-cap percent rejected", in: "10001%", want: false},
+		{name: "huge percent rejected", in: "50000%", want: false},
 	}
 
 	for _, tt := range tests {

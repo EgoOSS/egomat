@@ -857,6 +857,11 @@ check "zero and malformed resize geometries are refused" bash -c \
    ! '$EGOMAT' resize 1920x0 '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' resize 100x200x300 '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' resize '<>100' '$TMP/photo.png' >/dev/null 2>&1"
+check "absurd resize geometries are refused" bash -c \
+  "! '$EGOMAT' resize 9999999999 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 100001 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 50000% '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' convert -f webp -r 9999999999 '$TMP/photo.png' >/dev/null 2>&1"
 check "empty --outdir= and --resize= are refused" bash -c \
   "! '$EGOMAT' convert -f webp --outdir= '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' convert -f webp --resize= '$TMP/photo.png' >/dev/null 2>&1 &&

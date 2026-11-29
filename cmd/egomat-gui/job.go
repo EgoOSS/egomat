@@ -35,14 +35,15 @@ var (
 )
 
 // validSuffix mirrors the CLI's suffix_is_safe: a suffix becomes part of
-// the output file name, so it must not carry a path separator or any ASCII
-// control character.
+// the output file name, so it must not carry a path separator or any control
+// character. The C1 range (U+0080-U+009F) counts too: the CLI strips those
+// before display because terminals treat them as escape bytes.
 func validSuffix(s string) bool {
 	if strings.ContainsRune(s, '/') {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7f {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			return false
 		}
 	}
@@ -70,14 +71,31 @@ func isLosslessFormat(format string) bool {
 }
 
 // validGeometry mirrors the CLI's check_geometry: valid ImageMagick
-// resize syntax, non-zero dimension digits, and bounded in length so
-// nonsense never reaches the backends.
+// resize syntax, non-zero dimension digits, bounded in length, and bounded
+// in magnitude so nonsense never reaches the backends. The caps match the
+// CLI (100000 px per side, 10000% upscale); strings are length-checked
+// before parsing so an absurd digit run cannot overflow the conversion.
 func validGeometry(g string) bool {
 	if len(g) == 0 || len(g) > 32 {
 		return false
 	}
 	if !geometryRe.MatchString(g) {
 		return false
+	}
+	cap := 100000
+	if strings.ContainsRune(g, '%') {
+		cap = 10000
+	}
+	bounded := func(n string) bool {
+		stripped := strings.TrimLeft(n, "0")
+		if stripped == "" {
+			return false // zero is rejected by the digit checks below
+		}
+		if len(stripped) > 6 {
+			return false
+		}
+		v, err := strconv.Atoi(stripped)
+		return err == nil && v <= cap
 	}
 	core := strings.TrimRight(g, "!<>^")
 	core = strings.ReplaceAll(core, "%", "")
@@ -88,9 +106,21 @@ func validGeometry(g string) bool {
 		if h != "" && !nonzeroDigit.MatchString(h) {
 			return false
 		}
-		return w != "" || h != ""
+		if w == "" && h == "" {
+			return false
+		}
+		if w != "" && !bounded(w) {
+			return false
+		}
+		if h != "" && !bounded(h) {
+			return false
+		}
+		return true
 	}
-	return nonzeroDigit.MatchString(core)
+	if !nonzeroDigit.MatchString(core) {
+		return false
+	}
+	return bounded(core)
 }
 
 func defaultQuality(format string) float64 {
@@ -264,7 +294,9 @@ func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
 		return errors.New("unknown action")
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	// EGOMAT_UI=none: the window owns all user interaction, so the child
+	// must never open its own (dialog) prompts or summary popups.
+	cmd.Env = append(os.Environ(), "NO_COLOR=1", "EGOMAT_UI=none")
 	// Put egomat and its image backends in their own process group so
 	// cancellation sends SIGTERM to the entire group, letting egomat's trap
 	// remove temporary files and stopping orphaned encoders.
