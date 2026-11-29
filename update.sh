@@ -59,12 +59,13 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --prefix)
-      [ $# -ge 2 ] || { printf 'update.sh: --prefix needs a value\n' >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { printf 'update.sh: --prefix needs a value\n' >&2; exit 2; }
       PREFIX_EXPLICIT=1
       INSTALL_ARGS+=("$1" "$2")
       shift 2
       ;;
     --prefix=*)
+      [ -n "${1#*=}" ] || { printf 'update.sh: --prefix needs a value\n' >&2; exit 2; }
       PREFIX_EXPLICIT=1
       INSTALL_ARGS+=("$1")
       shift
@@ -126,12 +127,16 @@ elif [ "$PULL" -eq 0 ]; then
 fi
 
 if [ "$MODE" = system ] && [ "$(id -u)" -ne 0 ] && [ "$DRY" -eq 0 ]; then
-  exec sudo bash "$ROOT/install.sh" "${INSTALL_ARGS[@]}"
+  exec sudo -- bash "$ROOT/install.sh" "${INSTALL_ARGS[@]}"
 fi
 
 if [ "$MODE" = user ] && [ "$PREFIX_EXPLICIT" -eq 0 ] &&
-   [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-  exec sudo -H -u "$SUDO_USER" bash "$ROOT/install.sh" "${INSTALL_ARGS[@]}"
+   [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$DRY" -eq 0 ]; then
+  if ! command -v sudo >/dev/null 2>&1; then
+    printf 'update.sh: sudo is needed to run install.sh as %s\n' "$SUDO_USER" >&2
+    exit 1
+  fi
+  exec sudo -H -u "$SUDO_USER" -- bash "$ROOT/install.sh" "${INSTALL_ARGS[@]}"
 fi
 
 exec bash "$ROOT/install.sh" "${INSTALL_ARGS[@]}"

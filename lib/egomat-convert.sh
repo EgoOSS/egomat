@@ -5,7 +5,7 @@ EGOMAT_TARGETS="png jpg webp avif gif bmp tiff ico pdf"
 
 norm_format() {
   local f
-  f=$(printf '%s' "${1-}" | tr 'A-Z' 'a-z')
+  f=$(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z')
   f=${f#.}
   case $f in
     jpeg) f=jpg ;;
@@ -21,16 +21,46 @@ format_supported() {
   return 1
 }
 
-# Accept ImageMagick geometry: 1920, 1920x1080, 800x800!, 1920x>, x1080 ...
-# Must carry at least one digit and stay short: a size is handed to the
-# backends verbatim, and a 300-character string of punctuation is never a
-# size.
+# Accept ImageMagick geometry: 1920, 1920x1080, 800x800!, 1920x>, x1080, 50% ...
+# Must have valid structure, positive non-zero dimensions, and stay short:
+# a size is handed to the backends verbatim, and a 300-character string of
+# punctuation is never a size.
 check_geometry() {
-  local g=${1-} allowed='^[0-9xX!<>^%]+$'
+  local g=${1-} core w h
+  local shape='^([0-9]+%?([xX]([0-9]+%?)?)?|[xX][0-9]+%?)[!<>^]*$'
   [ ${#g} -le 32 ] || return 1
-  [[ $g =~ $allowed ]] || return 1
-  [[ $g =~ [0-9] ]] || return 1
-  case $g in x|X) return 1 ;; esac
+  [[ $g =~ $shape ]] || return 1
+  [[ $g =~ [1-9] ]] || return 1
+  core=${g%%[!0-9xX%]*}
+  core=${core//%/}
+  case $core in
+    *[xX]*)
+      w=${core%%[xX]*}
+      h=${core#*[xX]}
+      ;;
+    *)
+      w=$core
+      h=""
+      ;;
+  esac
+  if [ -n "$w" ] && [[ ! $w =~ [1-9] ]]; then return 1; fi
+  if [ -n "$h" ] && [[ ! $h =~ [1-9] ]]; then return 1; fi
+  return 0
+}
+
+_EGOMAT_AVIFENC_CAPS=""
+_detect_avifenc_caps() {
+  if [ -z "$_EGOMAT_AVIFENC_CAPS" ]; then
+    local help_txt
+    help_txt=$(avifenc --help 2>&1)
+    _EGOMAT_AVIFENC_CAPS=":"
+    case $help_txt in
+      *--qcolor*) _EGOMAT_AVIFENC_CAPS="${_EGOMAT_AVIFENC_CAPS}qcolor:" ;;
+    esac
+    case $help_txt in
+      *--ignore-exif*) _EGOMAT_AVIFENC_CAPS="${_EGOMAT_AVIFENC_CAPS}ignore-meta:" ;;
+    esac
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -39,15 +69,26 @@ check_geometry() {
 
 # Rasterise an SVG with a real renderer (better than ImageMagick's fallback).
 rt_rasterize_svg() {
-  local src out w=""
-  src=$(safe_path "$1")
-  out=$(safe_path "$2")
+  local src out w="" h=""
+  safe_path_to src "$1"
+  safe_path_to out "$2"
   case ${OPT_RESIZE-} in
-    [0-9]*) w=${OPT_RESIZE%%[!0-9]*} ;;
+    [1-9]*[xX]*|[1-9]*)
+      if [[ ${OPT_RESIZE-} =~ ^[1-9][0-9]*([xX][0-9]*)?$ ]]; then
+        w=${OPT_RESIZE%%[xX]*}
+      fi
+      ;;
+    [xX][1-9]*)
+      if [[ ${OPT_RESIZE-} =~ ^[xX][1-9][0-9]*$ ]]; then
+        h=${OPT_RESIZE#[xX]}
+      fi
+      ;;
   esac
   if have rsvg-convert; then
     if [ -n "$w" ]; then
       rsvg-convert -w "$w" -o "$out" "$src" >/dev/null 2>&1 && return 0
+    elif [ -n "$h" ]; then
+      rsvg-convert -h "$h" -o "$out" "$src" >/dev/null 2>&1 && return 0
     else
       rsvg-convert -o "$out" "$src" >/dev/null 2>&1 && return 0
     fi
@@ -62,10 +103,10 @@ rt_rasterize_svg() {
 }
 
 rt_try_im() {
-  local src out fmt=$3
+  local src out fmt=$3 err_msg=""
   local -a a=()
-  src=$(safe_path "$1")
-  out=$(safe_path "$2")
+  safe_path_to src "$1"
+  safe_path_to out "$2"
   detect_magick >/dev/null 2>&1 || return 1
   rm -f -- "$out" 2>/dev/null
 
@@ -94,13 +135,19 @@ rt_try_im() {
     pdf)  a+=(-quality "${OPT_QUALITY:-90}") ;;
   esac
   a+=("$out")
+  if [ "$EGOMAT_LOG_LEVEL" = verbose ]; then
+    err_msg=$(im "${a[@]}" 2>&1 >/dev/null) && return 0
+    [ -n "$err_msg" ] && log_verbose "ImageMagick failed: ${err_msg%%$'\n'*}"
+    return 1
+  fi
   im "${a[@]}" >/dev/null 2>&1
 }
 
 rt_try_specialist() {
   local src out fmt=$3 ext q
-  src=$(safe_path "$1")
-  out=$(safe_path "$2")
+  local -a a=()
+  safe_path_to src "$1"
+  safe_path_to out "$2"
   ext=$(file_ext "$src")
   rm -f -- "$out" 2>/dev/null
   case $fmt in
@@ -108,25 +155,45 @@ rt_try_specialist() {
       [ -z "${OPT_RESIZE-}" ] || return 1
       case $ext in png|jpg|tiff) ;; *) return 1 ;; esac
       have cwebp || return 1
-      cwebp -quiet -mt -q "${OPT_QUALITY:-82}" "$src" -o "$out" >/dev/null 2>&1
+      a=(-quiet -mt -q "${OPT_QUALITY:-82}")
+      if [ "${OPT_KEEP_METADATA:-0}" -eq 1 ]; then
+        a+=(-metadata all)
+      fi
+      cwebp "${a[@]}" "$src" -o "$out" >/dev/null 2>&1
       ;;
     avif)
       [ -z "${OPT_RESIZE-}" ] || return 1
       case $ext in png|jpg) ;; *) return 1 ;; esac
       have avifenc || return 1
-      # avifenc counts down from 63 (the worst) to 0 (the best), while the
-      # --quality option counts up from 1 to 100: translate it, otherwise
-      # the requested quality is silently ignored.
       q=${OPT_QUALITY:-60}
       case $q in
         ''|*[!0-9]*) q=60 ;;
       esac
-      q=$(( (q * 63 + 50) / 100 ))
-      [ "$q" -lt 0 ] && q=0
-      [ "$q" -gt 63 ] && q=63
-      avifenc --min 0 --max "$q" --speed 6 "$src" "$out" >/dev/null 2>&1
+      [ "$q" -lt 1 ] && q=1
+      [ "$q" -gt 100 ] && q=100
+      _detect_avifenc_caps
+      case $_EGOMAT_AVIFENC_CAPS in
+        *:qcolor:*)
+          a=(-q "$q" --speed 6)
+          ;;
+        *)
+          # avifenc --min/--max counts down from 63 (worst) to 0 (best),
+          # while --quality counts up from 1 to 100.
+          local qp=$(( ((100 - q) * 63 + 50) / 100 ))
+          [ "$qp" -lt 0 ] && qp=0
+          [ "$qp" -gt 63 ] && qp=63
+          a=(--min 0 --max "$qp" --speed 6)
+          ;;
+      esac
+      if [ "${OPT_KEEP_METADATA:-0}" -eq 0 ]; then
+        case $_EGOMAT_AVIFENC_CAPS in
+          *:ignore-meta:*) a+=(--ignore-exif --ignore-xmp --ignore-icc) ;;
+        esac
+      fi
+      avifenc "${a[@]}" "$src" "$out" >/dev/null 2>&1
       ;;
     pdf)
+      [ -z "${OPT_RESIZE-}" ] || return 1
       have img2pdf || return 1
       img2pdf "$src" -o "$out" >/dev/null 2>&1
       ;;
@@ -137,10 +204,10 @@ rt_try_specialist() {
 }
 
 rt_try_ffmpeg() {
-  local src out fmt=$3 sc
+  local src out fmt=$3 sc q qv crf
   local -a a=()
-  src=$(safe_path "$1")
-  out=$(safe_path "$2")
+  safe_path_to src "$1"
+  safe_path_to out "$2"
   have ffmpeg || return 1
   rm -f -- "$out" 2>/dev/null
   # Only local files and pipes: a name must never make FFmpeg fetch a URL
@@ -150,16 +217,32 @@ rt_try_ffmpeg() {
   if [ "${OPT_KEEP_METADATA:-0}" -eq 0 ]; then
     a+=(-map_metadata -1)
   fi
-  sc=$(ffmpeg_scale "${OPT_RESIZE-}")
-  if [ -n "$sc" ]; then
+  if [ -n "${OPT_RESIZE-}" ]; then
+    sc=$(ffmpeg_scale "$OPT_RESIZE")
+    [ -n "$sc" ] || return 1
     a+=(-vf "$sc")
   fi
   case $fmt in
-    jpg)  a+=(-q:v 3) ;;
+    jpg)
+      q=${OPT_QUALITY:-88}
+      qv=$((31 - (q * 29 / 100)))
+      [ "$qv" -lt 2 ] && qv=2
+      [ "$qv" -gt 31 ] && qv=31
+      a+=(-frames:v 1 -q:v "$qv")
+      ;;
     webp) a+=(-c:v libwebp -quality "${OPT_QUALITY:-82}") ;;
-    avif) a+=(-c:v libaom-av1 -crf 32 -b:v 0) ;;
+    avif)
+      if [ -n "${OPT_QUALITY-}" ]; then
+        crf=$((63 - (OPT_QUALITY * 63 / 100)))
+        [ "$crf" -lt 0 ] && crf=0
+        [ "$crf" -gt 63 ] && crf=63
+      else
+        crf=32
+      fi
+      a+=(-c:v libaom-av1 -crf "$crf" -b:v 0)
+      ;;
     gif)  a+=(-loop 0) ;;
-    png)  : ;;
+    png)  a+=(-frames:v 1) ;;
     *)    return 1 ;;
   esac
   a+=("$out")
@@ -168,15 +251,12 @@ rt_try_ffmpeg() {
 
 # Convert $1 into $2 as $3, trying every backend that could do the job.
 rt_convert() {
-  local src=$1 out=$2 fmt=$3 ext raster
+  local src=$1 out=$2 fmt=$3 ext raster=""
   ext=$(file_ext "$src")
 
   case $ext in
     svg|svgz)
-      # A random temporary name (registered with the exit traps), not a
-      # predictable one: the raster step runs in the user's directories.
-      raster=""
-      if egomat_temp_file "$(dirname_of "$out")" raster png; then
+      if egomat_work_dir && egomat_temp_file "$EGOMAT_WORKDIR" raster png; then
         raster=$EGOMAT_TEMP_PATH
         if rt_rasterize_svg "$src" "$raster"; then
           src=$raster
@@ -189,9 +269,7 @@ rt_convert() {
       ;;
   esac
 
-  # IM 6 expands wildcard characters in file names itself; hand every
-  # backend a wildcard-free link when the name needs one. The other
-  # backends follow the link without trouble.
+  # Hand every backend a wildcard-, %, and coder-safe path when needed.
   im_safe_source "$src"
   src=$EGOMAT_IM_SOURCE
 
@@ -204,9 +282,8 @@ rt_convert() {
     rc=0
   fi
 
-  # Nothing to clean from the raster step or the link above: their
-  # temporaries are tracked in EGOMAT_TEMP_FILES and removed by the exit
-  # traps.
+  im_safe_cleanup
+  [ -n "$raster" ] && egomat_remove_temp "$raster"
   return $rc
 }
 
@@ -215,9 +292,9 @@ rt_convert() {
 # ---------------------------------------------------------------------------
 convert_one() {
   local src
-  src=$(safe_path "$1")
+  safe_path_to src "$1"
   local fmt=$OPT_FORMAT
-  local dir base out tmp before after policy claimed tries
+  local dir base out tmp stage_out before after policy claimed tries
   local kind=${OPT_KIND:-convert} decision="new file" note=""
 
   if [ ! -f "$src" ]; then
@@ -226,8 +303,12 @@ convert_one() {
     return 1
   fi
 
-  dir=${OPT_OUTDIR:-$(dirname_of "$src")}
-  base=$(file_stem "$src")
+  if [ -n "$OPT_OUTDIR" ]; then
+    dir=$OPT_OUTDIR
+  else
+    dirname_to dir "$src"
+  fi
+  file_stem_to base "$src"
   out="$dir/$base$OPT_SUFFIX.$fmt"
   policy=$OPT_CONFLICT
 
@@ -239,14 +320,19 @@ convert_one() {
   if [ -e "$out" ] || [ -L "$out" ]; then
     if [ "$policy" = ask ]; then
       if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
-        decision="ask at run time (target exists)"
         policy= # keep the colliding name in the plan below
+        decision="ask at run time (target exists)"
       else
         policy=$(conflict_ask "$out") || policy=skip
       fi
     fi
     case $policy in
       overwrite)
+        if [ -d "$out" ]; then
+          log_error "cannot overwrite directory: $out"
+          EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+          return 1
+        fi
         decision="overwrite existing"
         ;;
       skip)
@@ -260,7 +346,7 @@ convert_one() {
         return 0
         ;;
       rename)
-        out=$(unique_path "$out") || {
+        unique_path_to out "$out" || {
           log_error "cannot find a free name for: $src"
           EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
           return 1
@@ -301,6 +387,12 @@ convert_one() {
     return 1
   fi
 
+  if [ "$policy" = overwrite ] && [ -d "$out" ]; then
+    log_error "cannot overwrite directory: $out"
+    EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+    return 1
+  fi
+
   # Claim the output name before the (slow) conversion. Without this, two
   # egomat runs in parallel would both pick the same unique rename and the
   # second mv would silently destroy the first run's output. The claim is a
@@ -316,7 +408,7 @@ convert_one() {
         break
       fi
       if [ -e "$out" ] || [ -L "$out" ]; then
-        out=$(unique_path "$out")
+        unique_path_to out "$out" || break
       else
         # Cannot create the claim (a read-only directory, say): let the
         # real write below report the actual error.
@@ -346,20 +438,45 @@ convert_one() {
   tmp=$EGOMAT_TEMP_PATH
   before=$(fsize "$src")
 
-  if ! rt_convert "$src" "$tmp" "$fmt" || [ ! -s "$tmp" ]; then
+  stage_out=$tmp
+  if path_needs_safe_stage "$dir"; then
+    if ! egomat_work_dir || ! egomat_temp_file "$EGOMAT_WORKDIR" conv "$fmt"; then
+      egomat_remove_temp "$tmp"
+      [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
+      log_error "cannot create temporary file for: $src"
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      return 1
+    fi
+    stage_out=$EGOMAT_TEMP_PATH
+  fi
+
+  if ! rt_convert "$src" "$stage_out" "$fmt" || [ ! -s "$stage_out" ]; then
+    [ "$stage_out" != "$tmp" ] && egomat_remove_temp "$stage_out"
     egomat_remove_temp "$tmp"
     [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
     log_error "could not convert: $src"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
-  if ! mv -f -- "$tmp" "$out"; then
+  if [ "$stage_out" != "$tmp" ]; then
+    if ! mv -f -- "$stage_out" "$tmp"; then
+      egomat_remove_temp "$stage_out"
+      egomat_remove_temp "$tmp"
+      [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
+      log_error "cannot write: $out"
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      return 1
+    fi
+    egomat_forget_temp "$stage_out"
+  fi
+  if ! safe_mv_file "$tmp" "$out"; then
     egomat_remove_temp "$tmp"
     [ "$claimed" -eq 1 ] && egomat_remove_claim "$out"
     log_error "cannot write: $out"
     EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
     return 1
   fi
+  egomat_forget_temp "$tmp"
   [ "$claimed" -eq 1 ] && egomat_forget_claim "$out"
 
   after=$(fsize "$out")
@@ -367,8 +484,8 @@ convert_one() {
   EGOMAT_CONVERTED=$((EGOMAT_CONVERTED + 1))
   log_info "$(basename -- "$src") -> $out ($(human "$before") -> $(human "$after"))"
 
-  if [ "$OPT_DELETE_SOURCE" -eq 1 ] && [ "$src" != "$out" ]; then
-    rm -f -- "$src"
+  if [ "$OPT_DELETE_SOURCE" -eq 1 ] && [ ! "$src" -ef "$out" ]; then
+    rm -f -- "$src" || log_warn "cannot remove source: $src"
   fi
   return 0
 }
@@ -414,14 +531,16 @@ cmd_convert() {
         [ -n "${1#*=}" ] || die "option --quality needs a value"
         OPT_QUALITY=${1#*=}; shift ;;
       -r|--resize|--size)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         OPT_RESIZE=$2; shift 2 ;;
       --resize=*|--size=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
         OPT_RESIZE=${1#*=}; shift ;;
       -o|--outdir|--output-dir)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         OPT_OUTDIR=$2; shift 2 ;;
       --outdir=*|--output-dir=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
         OPT_OUTDIR=${1#*=}; shift ;;
       -s|--suffix)
         [ $# -ge 2 ] || die "option $1 needs a value"
@@ -504,12 +623,14 @@ cmd_resize() {
     usage_resize
     return 0
   fi
-  # --dry-run, --recursive, and --files-from/--files-from0 are also
-  # accepted before the geometry.
+  # --dry-run, --recursive, --quiet/--verbose, and --files-from/--files-from0
+  # are also accepted before the geometry.
   OPT_RECURSIVE=0
   local -a files=()
   while :; do
     case ${1-} in
+      --quiet)     EGOMAT_LOG_LEVEL=quiet; shift ;;
+      --verbose)   EGOMAT_LOG_LEVEL=verbose; shift ;;
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
       --files-from|--files-from0)
@@ -525,9 +646,8 @@ cmd_resize() {
   [ $# -gt 0 ] && shift
   [ -n "$geo" ] || die "resize: a size is required, e.g. 1920 or 1920x1080"
   check_geometry "$geo" || die "resize: invalid size '$geo'"
-  [ "${1-}" = "--" ] && shift
-  # The suffix is parsed later; validate the parsed form below, after the
-  # option loop, so both --suffix and --suffix= forms are covered.
+  # Do not strip "--" before the option loop: once "--" is seen, all
+  # remaining arguments (including leading-dash file names) are inputs.
 
   local outdir="" suffix="-resized" conflict=rename quality=""
   while [ $# -gt 0 ]; do
@@ -539,9 +659,10 @@ cmd_resize() {
         [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
       -o|--outdir|--output-dir)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
         outdir=$2; shift 2 ;;
       --outdir=*|--output-dir=*)
+        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
         outdir=${1#*=}; shift ;;
       -s|--suffix)
         [ $# -ge 2 ] || die "option $1 needs a value"
@@ -588,10 +709,10 @@ cmd_resize() {
       die "resize: quality must be between 1 and 100"
     fi
   fi
-  expand_inputs resize "${files[@]}"
   if [ "$conflict" = ask ] && ! conflict_ask_available; then
     die "resize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
   fi
+  expand_inputs resize "${files[@]}"
   egomat_install_temp_traps
 
   OPT_QUALITY=$quality
@@ -665,12 +786,13 @@ cmd_info() {
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
         ;;
+      -*) die "info: unknown option: $1" ;;
       *) files+=("$1"); shift ;;
     esac
   done
   [ ${#files[@]} -gt 0 ] || die "info: no input files"
   expand_inputs info "${files[@]}"
-  # img_dims may need a wildcard-free IM source name (see im_safe_source).
+  # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
   local f dims fmt sz count=0 total=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
@@ -678,7 +800,7 @@ cmd_info() {
       log_warn "not a file: $f"
       continue
     fi
-    dims=$(img_dims "$f")
+    img_dims_to dims "$f"
     fmt=$(file_ext "$f")
     sz=$(fsize "$f")
     printf '%s\n' "$(sanitize_display "$f")"

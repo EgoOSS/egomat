@@ -11,9 +11,10 @@ EGOMAT_NAME="egomat"
 
 # Print the current time in seconds, with a fraction when the shell offers
 # it (bash 5) and whole seconds otherwise; awk does the arithmetic either way.
+# Normalize decimal commas from non-C LC_NUMERIC locales to dots for awk.
 egomat_now() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
-    printf '%s\n' "$EPOCHREALTIME"
+    printf '%s\n' "${EPOCHREALTIME/,/.}"
   else
     printf '%s.0\n' "$(date +%s)"
   fi
@@ -87,8 +88,8 @@ have() {
 # Prefix "./" to a path that an external tool could otherwise read as
 # something other than a plain local file:
 #
-#   * an option (ffprobe, pngquant, gifsicle, svgo, ...), or, for find, the
-#     start of an expression ("(", "!", ")")
+#   * an option (ImageMagick treats both "-opt" and "+opt" as flags, and
+#     find treats "(", "!", ")" as expression operators)
 #   * a protocol or coder prefix in the first path segment ("http:",
 #     "https:", "file:", "label:", "msl:", "concat:", ...): ImageMagick
 #     and FFmpeg read such a name as a URL, a script, or a stream instead
@@ -96,19 +97,27 @@ have() {
 #   * an ImageMagick file list ("@list") or pipe ("|command")
 #
 # The prefixed form names the same file, so every backend accepts it.
-safe_path() {
-  local p=$1 first
+# safe_path_to writes directly into a caller variable so trailing newlines
+# in path names are preserved without command-substitution stripping.
+safe_path_to() {
+  local _var=$1 p=$2 first
   case $p in
-    -*|!*|\(*|\)*|@*|'|'*)
-      printf './%s\n' "$p"
+    -*|+*|!*|\(*|\)*|@*|'|'*)
+      printf -v "$_var" './%s' "$p"
       return 0
       ;;
   esac
   first=${p%%/*}
   case $first in
-    *:*) printf './%s\n' "$p" ;;
-    *)   printf '%s\n' "$p" ;;
+    *:*) printf -v "$_var" './%s' "$p" ;;
+    *)   printf -v "$_var" '%s' "$p" ;;
   esac
+}
+
+safe_path() {
+  local _sp
+  safe_path_to _sp "$1"
+  printf '%s\n' "$_sp"
 }
 
 # Print a string with the control characters removed. File names come from
@@ -116,7 +125,7 @@ safe_path() {
 # name carrying escape sequences or newlines could otherwise rewrite the
 # terminal, hide text, or forge log lines.
 sanitize_display() {
-  printf '%s' "${1-}" | tr -d '\000-\037\177'
+  printf '%s' "${1-}" | LC_ALL=C tr -d '\000-\037\177'
 }
 
 # True when -h/--help appears before any "--" separator. The separator
@@ -138,17 +147,24 @@ args_have_help_flag() {
 # Path utilities
 # ---------------------------------------------------------------------------
 
+# Assign the directory part of $2 ("." when there is none) to variable $1.
+dirname_to() {
+  local _var=$1 d
+  case $2 in
+    */*)
+      d=${2%/*}
+      [ -n "$d" ] || d=/
+      printf -v "$_var" '%s' "$d"
+      ;;
+    *) printf -v "$_var" '.' ;;
+  esac
+}
+
 # Print the directory part of a path ("." when there is none).
 dirname_of() {
-  local d
-  case $1 in
-    */*)
-      d=${1%/*}
-      [ -n "$d" ] || d=/
-      printf '%s\n' "$d"
-      ;;
-    *) printf '.\n' ;;
-  esac
+  local _d
+  dirname_to _d "$1"
+  printf '%s\n' "$_d"
 }
 
 # Print the lowercase extension of a path, without the dot.
@@ -156,34 +172,42 @@ file_ext() {
   local b=$1
   b=${b##*/}
   case $b in
-    *.*) printf '%s\n' "${b##*.}" | tr 'A-Z' 'a-z' ;;
+    *.*) printf '%s\n' "${b##*.}" | LC_ALL=C tr 'A-Z' 'a-z' ;;
     *) printf '' ;;
   esac
 }
 
-# Print the base name of a path without its last extension.
-file_stem() {
-  local b=$1
+# Assign the base name of $2 without its last extension to variable $1.
+file_stem_to() {
+  local _var=$1 b=$2
   b=${b##*/}
   case $b in
     *.*) b=${b%.*} ;;
   esac
-  printf '%s\n' "$b"
+  printf -v "$_var" '%s' "$b"
 }
 
-# Print the size of a file in bytes (0 when it cannot be read).
+# Print the base name of a path without its last extension.
+file_stem() {
+  local _s
+  file_stem_to _s "$1"
+  printf '%s\n' "$_s"
+}
+
+# Print the size of a file in bytes (0 when it cannot be read), following
+# symlinks so linked images report their target's byte size.
 fsize() {
   local n
-  n=$(stat -c '%s' -- "$1" 2>/dev/null)
+  n=$(stat -L -c '%s' -- "$1" 2>/dev/null)
   if [ -z "$n" ]; then
-    n=$(wc -c <"$1" 2>/dev/null | tr -d '[:space:]')
+    n=$(wc -c <"$1" 2>/dev/null | LC_ALL=C tr -d '[:space:]')
   fi
   printf '%s\n' "${n:-0}"
 }
 
 # Print $1 bytes in a human-readable unit.
 human() {
-  awk -v b="${1:-0}" 'BEGIN {
+  LC_ALL=C awk -v b="${1:-0}" 'BEGIN {
     split("B KiB MiB GiB TiB", u, " ")
     i = 1
     while (b >= 1024 && i < 5) { b /= 1024; i++ }
@@ -192,30 +216,60 @@ human() {
   }'
 }
 
-# Print a path that does not exist yet, derived from $1.
-unique_path() {
-  local p=$1 n=1 dir base stem ext cand
+# Assign a path that does not exist yet, derived from $2, to variable $1.
+unique_path_to() {
+  local _var=$1 p=$2 n=1 dir base stem ext cand prefix
   if [ ! -e "$p" ] && [ ! -L "$p" ]; then
-    printf '%s\n' "$p"
+    printf -v "$_var" '%s' "$p"
     return 0
   fi
-  dir=$(dirname_of "$p")
+  dirname_to dir "$p"
   base=${p##*/}
   case $base in
     *.*) ext=".${base##*.}"; stem=${base%.*} ;;
     *)   ext="";             stem=$base ;;
   esac
+  if [ "$dir" = / ]; then prefix=/; else prefix="$dir/"; fi
   # The search is bounded: a directory full of numbered names must not
   # keep the program looking forever.
   while [ "$n" -le 10000 ]; do
-    cand="$dir/$stem-$n$ext"
+    cand="${prefix}$stem-$n$ext"
     if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-      printf '%s\n' "$cand"
+      printf -v "$_var" '%s' "$cand"
       return 0
     fi
     n=$((n + 1))
   done
+  printf -v "$_var" ''
   return 1
+}
+
+# Print a path that does not exist yet, derived from $1.
+unique_path() {
+  local _u
+  unique_path_to _u "$1" || return 1
+  printf '%s\n' "$_u"
+}
+
+_EGOMAT_MV_HAS_T=""
+
+# Move file $1 onto $2 without ever moving into a directory or directory symlink.
+safe_mv_file() {
+  local src=$1 dst=$2
+  if [ -d "$dst" ]; then
+    return 1
+  fi
+  if [ -z "$_EGOMAT_MV_HAS_T" ]; then
+    case $(mv --help 2>&1) in
+      *--no-target-directory*) _EGOMAT_MV_HAS_T=1 ;;
+      *)                       _EGOMAT_MV_HAS_T=0 ;;
+    esac
+  fi
+  if [ "$_EGOMAT_MV_HAS_T" = 1 ]; then
+    mv -f -T -- "$src" "$dst"
+  else
+    mv -f -- "$src" "$dst"
+  fi
 }
 
 # Create $1 as an empty placeholder file, atomically. Fails when the path
@@ -235,7 +289,7 @@ claim_path() {
 # Print the normalized conflict policy. Returns non-zero for an unknown name.
 norm_conflict() {
   local p
-  p=$(printf '%s' "${1-}" | tr 'A-Z' 'a-z')
+  p=$(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z')
   case $p in
     rename|skip|overwrite|ask)
       printf '%s\n' "$p"
@@ -251,9 +305,11 @@ norm_conflict() {
 # control characters would garble log and dialog output.
 suffix_is_safe() {
   case $1 in
-    */*|*[[:cntrl:]]*) return 1 ;;
-    *)                 return 0 ;;
+    */*) return 1 ;;
   esac
+  local stripped
+  stripped=$(sanitize_display "$1")
+  [ "$stripped" = "$1" ]
 }
 
 # True when someone can answer a conflict prompt: a terminal on stdin, or
@@ -270,16 +326,17 @@ conflict_ask_available() {
 # overwrite, skip. Cancelling or running out of input skips (the safe
 # answer: nothing is written).
 conflict_ask() {
-  local out=$1 ans
+  local out=$1 ans disp
+  disp=$(sanitize_display "${out##*/}")
   if [ "${EGOMAT_INTERACTIVE:-0}" -eq 1 ] && { have kdialog || have zenity; }; then
-    ans=$(ui_choose "$EGOMAT_NAME" "${out##*/} already exists. What should I do?" \
+    ans=$(ui_choose "$EGOMAT_NAME" "$disp already exists. What should I do?" \
       rename "Write to a new, unique name" \
       overwrite "Replace the existing file" \
       skip "Leave both files alone") || ans=skip
   elif [ -t 0 ]; then
     while :; do
       printf 'egomat: %s exists. [r]ename (default), [o]verwrite, [s]kip: ' \
-        "${out##*/}" >&2
+        "$disp" >&2
       IFS= read -r ans || { ans=skip; break; }
       case $ans in
         ''|r*|R*) ans=rename ;;
@@ -344,6 +401,7 @@ read_list_stream() {
 # cannot be read.
 read_file_list() {
   local cmd=$1 src=$2 delim=$3
+  EGOMAT_LIST_ENTRIES=()
   if [ "$src" = - ]; then
     if [ "$EGOMAT_STDIN_LIST_USED" -eq 1 ]; then
       die "$cmd: standard input can only be listed once"
@@ -359,7 +417,7 @@ read_file_list() {
     die "$cmd: file list is a directory: $src"
   fi
   [ -r "$src" ] || die "$cmd: cannot read file list: $src"
-  read_list_stream "$delim" <"$src"
+  read_list_stream "$delim" <"$src" || die "$cmd: cannot read file list: $src"
 }
 
 # Handle the --files-from/--files-from0 options for the command in $1:
@@ -382,7 +440,7 @@ take_file_list() {
 # stops the batch before it starts. $1 names the calling command for the
 # error message.
 expand_inputs() {
-  local cmd=$1 item f
+  local cmd=$1 item item_safe f
   shift
   EGOMAT_INPUT_FILES=()
   for item in "$@"; do
@@ -392,6 +450,7 @@ expand_inputs() {
       if [ "${OPT_RECURSIVE:-0}" -ne 1 ]; then
         die "$cmd: input is a directory (use --recursive): $item"
       fi
+      safe_path_to item_safe "$item"
       while IFS= read -r -d '' f; do
         if [ -L "$f" ] && [ ! -f "$f" ]; then
           log_verbose "skipping (unusable link): $f"
@@ -409,7 +468,7 @@ expand_inputs() {
         fi
       # Hidden entries are pruned, and only regular files and symlinks are
       # candidates; -mindepth keeps the directory itself out of the prune.
-      done < <(find -H "$(safe_path "$item")" -mindepth 1 \( -name '.*' -prune \) -o \
+      done < <(find -H "$item_safe" -mindepth 1 \( -name '.*' -prune \) -o \
         \( \( -type f -o -type l \) -print0 \) | LC_ALL=C sort -z)
     else
       # Missing, or not a regular file: keep it so the per-file handler
@@ -477,7 +536,7 @@ duration_text() {
   n=$((EGOMAT_CONVERTED + EGOMAT_OPTIMIZED + EGOMAT_SKIPPED +
        EGOMAT_SKIPPED_INPUTS + EGOMAT_FAILED))
   [ "$n" -gt 0 ] || return 0
-  awk -v a="$EGOMAT_START" -v b="$(egomat_now)" 'BEGIN {
+  LC_ALL=C awk -v a="$EGOMAT_START" -v b="$(egomat_now)" 'BEGIN {
     s = b - a
     if (s < 1) exit 0
     h = int(s / 3600)

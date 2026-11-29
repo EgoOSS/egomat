@@ -673,7 +673,7 @@ _menu_convert_custom() {
   [ -n "$fmt" ] || exit 0
   fmt=$(norm_format "$fmt")
   if ! format_supported "$fmt"; then
-    ui_error "$EGOMAT_NAME" "Unsupported format: $fmt"
+    ui_error "$EGOMAT_NAME" "Unsupported format: $(sanitize_display "$fmt")"
     exit 1
   fi
   cmd_convert -f "$fmt" -- "$@"
@@ -684,7 +684,7 @@ _menu_resize_ask() {
   geo=$(ui_prompt "$EGOMAT_NAME" "New size (e.g. 1920, 1920x1080, 800x800!):" "") || exit 0
   [ -n "$geo" ] || exit 0
   if ! check_geometry "$geo"; then
-    ui_error "$EGOMAT_NAME" "Invalid size: $geo"
+    ui_error "$EGOMAT_NAME" "Invalid size: $(sanitize_display "$geo")"
     exit 1
   fi
   cmd_resize "$geo" -- "$@"
@@ -725,7 +725,7 @@ cmd_menu() {
         *)
           param=$(norm_format "$param")
           if ! format_supported "$param"; then
-            ui_error "$EGOMAT_NAME" "Unsupported format: $param"
+            ui_error "$EGOMAT_NAME" "Unsupported format: $(sanitize_display "$param")"
             exit 1
           fi
           cmd_convert -f "$param" -- "$@"
@@ -744,7 +744,7 @@ cmd_menu() {
         level=$(norm_level "$param")
       fi
       if [ -z "$level" ]; then
-        ui_error "$EGOMAT_NAME" "Unknown optimization level: $param"
+        ui_error "$EGOMAT_NAME" "Unknown optimization level: $(sanitize_display "$param")"
         exit 1
       fi
       cmd_optimize -l "$level" -- "$@"
@@ -754,7 +754,7 @@ cmd_menu() {
         _menu_resize_ask "$@"
       else
         if ! check_geometry "$param"; then
-          ui_error "$EGOMAT_NAME" "Invalid size: $param"
+          ui_error "$EGOMAT_NAME" "Invalid size: $(sanitize_display "$param")"
           exit 1
         fi
         cmd_resize "$param" -- "$@"
@@ -881,7 +881,7 @@ cmd_install() {
   if [ ! -f "$EGOMAT_ROOT/install.sh" ]; then
     die "install: $EGOMAT_ROOT/install.sh is missing"
   fi
-  exec "$EGOMAT_ROOT/install.sh" "$@"
+  exec bash "$EGOMAT_ROOT/install.sh" "$@"
 }
 
 cmd_uninstall() {
@@ -892,5 +892,5 @@ cmd_uninstall() {
   if [ ! -f "$EGOMAT_ROOT/uninstall.sh" ]; then
     die "uninstall: $EGOMAT_ROOT/uninstall.sh is missing"
   fi
-  exec "$EGOMAT_ROOT/uninstall.sh" "$@"
+  exec bash "$EGOMAT_ROOT/uninstall.sh" "$@"
 }

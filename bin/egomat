@@ -17,16 +17,22 @@ case $_egomat_self in
     _t=$(command -v -- "$_egomat_self" 2>/dev/null) && [ -n "$_t" ] && _egomat_self=$_t
     ;;
 esac
+_egomat_hops=0
 while [ -L "$_egomat_self" ]; do
-  _d=$(cd -P "$(dirname "$_egomat_self")" >/dev/null 2>&1 && pwd) || break
-  _egomat_self=$(readlink "$_egomat_self")
+  if [ "$_egomat_hops" -ge 40 ]; then
+    printf 'egomat: error: too many levels of symbolic links: %s\n' "$_egomat_self" >&2
+    exit 1
+  fi
+  _egomat_hops=$((_egomat_hops + 1))
+  _d=$(cd -P -- "$(dirname -- "$_egomat_self")" >/dev/null 2>&1 && pwd) || break
+  _egomat_self=$(readlink -- "$_egomat_self") || break
   case $_egomat_self in
     /*) ;;
     *) _egomat_self=$_d/$_egomat_self ;;
   esac
 done
-EGOMAT_BIN=$(cd -P "$(dirname "$_egomat_self")" >/dev/null 2>&1 && pwd)
-EGOMAT_ROOT=$(cd -P "$EGOMAT_BIN/.." >/dev/null 2>&1 && pwd)
+EGOMAT_BIN=$(cd -P -- "$(dirname -- "$_egomat_self")" >/dev/null 2>&1 && pwd)
+EGOMAT_ROOT=$(cd -P -- "$EGOMAT_BIN/.." >/dev/null 2>&1 && pwd)
 EGOMAT_LIBDIR=$EGOMAT_ROOT/lib
 
 if [ ! -d "$EGOMAT_LIBDIR" ]; then
@@ -51,7 +57,7 @@ for _lib in common tools ui convert optimize menu; do
   # shellcheck source=/dev/null
   . "$EGOMAT_LIBDIR/egomat-$_lib.sh"
 done
-unset _lib _cand _d _t _egomat_self
+unset _lib _cand _d _t _egomat_self _egomat_hops
 
 # ---------------------------------------------------------------------------
 # Global options must come before the command.

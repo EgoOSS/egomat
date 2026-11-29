@@ -62,9 +62,10 @@ while [ $# -gt 0 ]; do
     --user)   MODE=user; shift ;;
     --system) MODE=system; shift ;;
     --prefix)
-      [ $# -ge 2 ] || { warn "--prefix needs a value"; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { warn "--prefix needs a value"; exit 2; }
       PREFIX_ARG=$2; PREFIX_EXPLICIT=1; shift 2 ;;
     --prefix=*)
+      [ -n "${1#*=}" ] || { warn "--prefix needs a value"; exit 2; }
       PREFIX_ARG=${1#*=}; PREFIX_EXPLICIT=1; shift ;;
     --no-kde)         DO_KDE=0; shift ;;
     --no-freedesktop) DO_FM=0; shift ;;
@@ -84,6 +85,10 @@ done
 if [ "$MODE" = system ]; then
   PREFIX=${PREFIX_ARG:-/usr/local}
 else
+  if [ -z "$PREFIX_ARG" ] && [ -z "${HOME:-}" ]; then
+    warn "HOME is not set; pass --prefix DIR"
+    exit 1
+  fi
   PREFIX=${PREFIX_ARG:-$HOME/.local}
 fi
 PREFIX=${PREFIX%/}
@@ -94,11 +99,26 @@ if [ "$MODE" = system ] || [ "$PREFIX_EXPLICIT" -eq 1 ]; then
 else
   DATA_HOME="${XDG_DATA_HOME:-$PREFIX/share}"
 fi
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ -z "${XDG_CONFIG_HOME:-}" ] && [ -z "${HOME:-}" ]; then
+  if [ "$MODE" = user ] && [ "$PREFIX_EXPLICIT" -eq 0 ]; then
+    warn "HOME is not set; pass --prefix DIR"
+    exit 1
+  fi
+  CONFIG_HOME="$PREFIX/config"
+else
+  CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+fi
 
 PREFIX=$(realpath -m -- "$PREFIX") || { warn "could not resolve install prefix"; exit 1; }
 DATA_HOME=$(realpath -m -- "$DATA_HOME") || { warn "could not resolve data directory"; exit 1; }
 CONFIG_HOME=$(realpath -m -- "$CONFIG_HOME") || { warn "could not resolve config directory"; exit 1; }
+for _chk in "$PREFIX" "$DATA_HOME" "$CONFIG_HOME"; do
+  if [ "$(printf '%s' "$_chk" | LC_ALL=C tr -d '\000-\037\177')" != "$_chk" ]; then
+    warn "install path must not contain control characters"
+    exit 1
+  fi
+done
+unset _chk
 BIN="$PREFIX/bin"
 LIB="$PREFIX/lib/egomat"
 EGOMAT="$BIN/egomat"
@@ -111,10 +131,16 @@ VERSION=$(sed -n 's/^EGOMAT_VERSION="\([^"]*\)".*/\1/p' "$SRC/lib/egomat-common.
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-# Escape a value for use inside a double-quoted Exec= line of a .desktop
-# file. Within such a string, backslash escapes " and \ itself, and the
-# sed replacement characters & and | (the delimiter) must also be escaped.
+# Escape a value for sed replacement inside a plain/unexpanded string.
 esc() { printf '%s' "$1" | sed 's/[&|\\"]/\\&/g'; }
+
+# Escape a path for a double-quoted Exec= line in a .desktop/.nemo_action
+# file: "%" becomes "%%" so field codes are not expanded, plus sed/quote escapes.
+esc_desktop() { printf '%s' "$1" | sed 's/%/%%/g; s/[&|\\"]/\\&/g'; }
+
+# Escape a path for a double-quoted bash string ("@EGOMAT@") in shell scripts:
+# "$" and "`" are escaped so "$(...)" or "`...`" in a prefix cannot execute.
+esc_shell() { printf '%s' "$1" | sed 's/[&|\\"$`]/\\&/g'; }
 
 path_within() {
   local path=$1 root=$2
@@ -182,6 +208,11 @@ ensure_dir() {
   done
   [ "$DRY" -eq 1 ] && return 0
   mkdir -p -- "$dir" || return 1
+  canonical=$(realpath -m -- "$dir") || return 1
+  if ! managed_path "$canonical"; then
+    warn "refusing to follow symlink outside install tree: $dir"
+    return 1
+  fi
   for ((i=${#missing[@]} - 1; i >= 0; i--)); do
     path=${missing[i]}
     canonical=$(realpath -m -- "$path") || return 1
@@ -228,10 +259,14 @@ render() {
     warn "missing template: $src"
     return 1
   fi
+  local esc_fn=esc_desktop
+  case $src in
+    */egomat-script.in) esc_fn=esc_shell ;;
+  esac
   local -a sedargs=(
-    -e "s|@EGOMAT@|$(esc "$EGOMAT")|g"
-    -e "s|@EGOMAT_GUI@|$(esc "$EGOMAT_GUI")|g"
-    -e "s|@LIBDIR@|$(esc "$LIB")|g"
+    -e "s|@EGOMAT@|$("$esc_fn" "$EGOMAT")|g"
+    -e "s|@EGOMAT_GUI@|$("$esc_fn" "$EGOMAT_GUI")|g"
+    -e "s|@LIBDIR@|$("$esc_fn" "$LIB")|g"
     -e "s|@VERSION@|$(esc "$VERSION")|g"
   )
   local kv
@@ -293,7 +328,7 @@ step_link() {
   local tmp
   tmp=$(mktemp "$EGOMAT.XXXXXX") || return 1
   {
-    printf '#!/bin/sh\nexec '
+    printf '#!/usr/bin/env bash\nexec '
     printf '%q' "$LIB/bin/egomat"
     printf ' "$@"\n'
   } >"$tmp" || { rm -f -- "$tmp"; return 1; }
@@ -334,10 +369,10 @@ step_gui() {
     warn "could not build egomat-gui"
     return 1
   fi
-  inst "$built" "$EGOMAT_GUI" 0755
+  inst "$built" "$EGOMAT_GUI" 0755 || return 1
   if [ "$DO_APP" -eq 1 ]; then
     render "$SRC/share/applications/egomat-gui.desktop.in" \
-      "$DATA_HOME/applications/egomat-gui.desktop" 0644
+      "$DATA_HOME/applications/egomat-gui.desktop" 0644 || return 1
   fi
   return 0
 }
@@ -351,7 +386,7 @@ step_filemanagers() {
     render "$SRC/share/nautilus/egomat-script.in" \
       "$DATA_HOME/nautilus/scripts/Egomat/$label" 0755 "ACTION=$action" || return 1
   done <<'ACTIONS'
-menu|Egomat...|assistant
+menu|Egomat...|assistant --
 convert-webp|Convert to WebP|menu convert webp
 convert-jpeg|Convert to JPEG|menu convert jpeg
 optimize-balanced|Optimize (balanced)|menu optimize balanced
@@ -392,7 +427,7 @@ ACTIONS
       render "$SRC/share/nautilus/egomat-script.in" \
         "$CONFIG_HOME/caja/scripts/Egomat/$label" 0755 "ACTION=$action" || return 1
     done <<'ACTIONS'
-menu|Egomat...|assistant
+menu|Egomat...|assistant --
 convert-webp|Convert to WebP|menu convert webp
 convert-jpeg|Convert to JPEG|menu convert jpeg
 optimize-balanced|Optimize (balanced)|menu optimize balanced

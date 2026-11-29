@@ -29,9 +29,9 @@ ui_msg() {
   if have kdialog; then
     kdialog --title "$title" --msgbox "$body" >/dev/null 2>&1
   elif have zenity; then
-    zenity --info --title="$title" --text="$body" --no-wrap >/dev/null 2>&1
+    zenity --info --title="$title" --text="$body" --no-wrap --no-markup >/dev/null 2>&1
   elif have notify-send; then
-    notify-send -a "$EGOMAT_NAME" "$title" "$body" >/dev/null 2>&1
+    notify-send -a "$EGOMAT_NAME" -- "$title" "$body" >/dev/null 2>&1
   else
     printf '%s: %s\n' "$title" "$body" >&2
   fi
@@ -43,9 +43,9 @@ ui_error() {
   if have kdialog; then
     kdialog --title "$title" --error "$body" >/dev/null 2>&1
   elif have zenity; then
-    zenity --error --title="$title" --text="$body" --no-wrap >/dev/null 2>&1
+    zenity --error --title="$title" --text="$body" --no-wrap --no-markup >/dev/null 2>&1
   elif have notify-send; then
-    notify-send -a "$EGOMAT_NAME" -u critical "$title" "$body" >/dev/null 2>&1
+    notify-send -a "$EGOMAT_NAME" -u critical -- "$title" "$body" >/dev/null 2>&1
   else
     printf '%s: %s\n' "$title" "$body" >&2
   fi
@@ -95,7 +95,7 @@ ui_pick_files() {
   elif have zenity; then
     zenity --file-selection --multiple --separator=$'\n' \
       --title="$EGOMAT_NAME" \
-      --file-filter='Images | *.png *.jpg *.jpeg *.jfif *.webp *.avif *.gif *.bmp *.tif *.tiff *.svg *.ico' 2>/dev/null
+      --file-filter='Images | *.png *.jpg *.jpeg *.jfif *.webp *.avif *.gif *.bmp *.tif *.tiff *.svg *.svgz *.ico' 2>/dev/null
   else
     log_error "no dialog program found (install kdialog or zenity)"
     return 1

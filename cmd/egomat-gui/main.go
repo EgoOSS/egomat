@@ -12,7 +12,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -42,9 +44,12 @@ type gui struct {
 	lastIndex int
 	lastJob   *job
 	cancel    context.CancelFunc
-	running   bool
-	trayOn    bool
-	visible   bool
+	jobDone   chan struct{}
+	isRunning bool
+	isTrayOn  bool
+	isVisible bool
+	isQuitting bool
+	logLines  []string
 
 	filesList    *widget.List
 	actionSelect *widget.Select
@@ -69,28 +74,47 @@ type gui struct {
 	resizePanel   *fyne.Container
 }
 
-func main() {
+func parseCLIArgs(args []string) (bool, []string) {
 	noTray := false
-	var files []string
-	for _, arg := range os.Args[1:] {
-		switch {
-		case arg == "--no-tray":
-			noTray = true
-		case strings.HasPrefix(arg, "-"):
-			// Unknown flags are ignored so the desktop entry can add extras.
-		default:
-			if p, err := filepath.Abs(arg); err == nil {
-				files = append(files, p)
+	endOpts := false
+	files := []string{}
+	for _, arg := range args {
+		if !endOpts {
+			if arg == "--" {
+				endOpts = true
+				continue
+			}
+			if arg == "--no-tray" {
+				noTray = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				// Unknown flags are ignored so the desktop entry can add extras.
+				continue
 			}
 		}
+		if p, err := filepath.Abs(arg); err == nil {
+			files = append(files, p)
+		}
 	}
+	return noTray, files
+}
+
+func main() {
+	noTray, cliFiles := parseCLIArgs(os.Args[1:])
 
 	a := app.NewWithID(appID)
 	a.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
 
-	g := &gui{app: a, files: files}
+	g := &gui{
+		app:       a,
+		files:     []string{},
+		lastIndex: -1,
+		logLines:  []string{},
+	}
 	g.buildWindow()
 	g.setupTray(!noTray)
+	g.addPaths(cliFiles)
 	g.refreshFiles()
 	g.showWindow()
 	a.Run()
@@ -122,7 +146,6 @@ func (g *gui) buildWindow() {
 	g.formatSelect = widget.NewSelect(
 		[]string{"webp", "avif", "jpg", "png", "gif", "bmp", "tiff", "ico", "pdf"}, nil)
 	g.formatSelect.Selected = "webp"
-	g.formatSelect.OnChanged = func(string) { g.qualitySlide.SetValue(defaultQuality(g.formatSelect.Selected)) }
 
 	g.qualitySlide = widget.NewSlider(1, 100)
 	g.qualitySlide.Step = 1
@@ -130,6 +153,10 @@ func (g *gui) buildWindow() {
 	g.qualityLabel = widget.NewLabel("82")
 	g.qualitySlide.OnChanged = func(v float64) {
 		g.qualityLabel.SetText(itoa(int(v)))
+	}
+	g.formatSelect.OnChanged = func(string) {
+		g.qualitySlide.SetValue(defaultQuality(g.formatSelect.Selected))
+		g.syncQualityControl()
 	}
 
 	g.levelSelect = widget.NewSelect([]string{"light", "balanced", "aggressive"}, nil)
@@ -189,21 +216,52 @@ func (g *gui) buildWindow() {
 
 	g.win.SetContent(container.NewBorder(top, bottom, nil, nil, center))
 	g.win.SetOnDropped(func(_ fyne.Position, uris []fyne.URI) {
+		dropped := make([]string, 0, len(uris))
 		for _, u := range uris {
-			g.addPath(u.Path())
+			if u != nil && u.Scheme() == "file" {
+				dropped = append(dropped, u.Path())
+			}
 		}
+		g.addPaths(dropped)
 	})
 
 	pref := g.app.Preferences()
-	g.actionSelect.Selected = pref.StringWithFallback("action", "Convert")
-	g.formatSelect.Selected = pref.StringWithFallback("format", "webp")
-	g.levelSelect.Selected = pref.StringWithFallback("level", "balanced")
+	savedAction := pref.StringWithFallback("action", "Convert")
+	switch savedAction {
+	case "Convert", "Optimize", "Resize":
+		g.actionSelect.Selected = savedAction
+	default:
+		g.actionSelect.Selected = "Convert"
+	}
+	savedFormat := strings.ToLower(pref.StringWithFallback("format", "webp"))
+	if validFormats[savedFormat] {
+		g.formatSelect.Selected = savedFormat
+	} else {
+		g.formatSelect.Selected = "webp"
+	}
+	savedLevel := strings.ToLower(pref.StringWithFallback("level", "balanced"))
+	if validLevels[savedLevel] {
+		g.levelSelect.Selected = savedLevel
+	} else {
+		g.levelSelect.Selected = "balanced"
+	}
 	g.geometry.SetText(pref.StringWithFallback("geometry", ""))
 	g.outdir.SetText(pref.StringWithFallback("outdir", ""))
 	g.suffix.SetText(pref.StringWithFallback("suffix", ""))
 	g.backupCheck.SetChecked(pref.BoolWithFallback("backup", false))
 	g.qualitySlide.SetValue(defaultQuality(g.formatSelect.Selected))
+	g.syncQualityControl()
 	g.showOptions()
+}
+
+func (g *gui) syncQualityControl() {
+	if isLosslessFormat(g.formatSelect.Selected) {
+		g.qualitySlide.Disable()
+		g.qualityLabel.SetText("n/a")
+		return
+	}
+	g.qualitySlide.Enable()
+	g.qualityLabel.SetText(itoa(int(g.qualitySlide.Value)))
 }
 
 func (g *gui) setupTray(enabled bool) {
@@ -211,7 +269,7 @@ func (g *gui) setupTray(enabled bool) {
 	if !ok || !enabled {
 		return
 	}
-	g.trayOn = true
+	g.isTrayOn = true
 
 	g.trayShow = fyne.NewMenuItem("Hide window", func() { g.toggleWindow() })
 	g.trayRepeat = fyne.NewMenuItem("Repeat last action", func() { g.repeatLast() })
@@ -229,7 +287,7 @@ func (g *gui) setupTray(enabled bool) {
 	// Closing the window keeps the tray alive; quit comes from the tray menu
 	// or the Quit button.
 	g.win.SetCloseIntercept(func() {
-		g.visible = false
+		g.isVisible = false
 		g.win.Hide()
 		g.syncTray()
 	})
@@ -239,30 +297,29 @@ func (g *gui) syncTray() {
 	if g.trayShow == nil {
 		return
 	}
-	if g.visible {
+	if g.isVisible {
 		g.trayShow.Label = "Hide window"
 	} else {
 		g.trayShow.Label = "Show window"
 	}
 	if g.trayRepeat != nil {
-		g.trayRepeat.Disabled = g.lastJob == nil
+		g.trayRepeat.Disabled = g.lastJob == nil || g.isRunning
 	}
-	g.trayShow.Action = func() { g.toggleWindow() }
 	if g.trayMenu != nil {
 		g.trayMenu.Refresh()
 	}
 }
 
 func (g *gui) showWindow() {
-	g.visible = true
+	g.isVisible = true
 	g.win.Show()
 	g.win.RequestFocus()
 	g.syncTray()
 }
 
 func (g *gui) toggleWindow() {
-	if g.visible {
-		g.visible = false
+	if g.isVisible {
+		g.isVisible = false
 		g.win.Hide()
 	} else {
 		g.showWindow()
@@ -272,10 +329,25 @@ func (g *gui) toggleWindow() {
 }
 
 func (g *gui) quit() {
+	if g.isQuitting {
+		return
+	}
+	g.isQuitting = true
+	if !g.isRunning || g.jobDone == nil {
+		g.app.Quit()
+		return
+	}
+	done := g.jobDone
 	if g.cancel != nil {
 		g.cancel()
 	}
-	g.app.Quit()
+	go func() {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+		fyne.Do(func() { g.app.Quit() })
+	}()
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +360,7 @@ func (g *gui) onAddFiles() {
 			return
 		}
 		defer rc.Close()
-		g.addPath(rc.URI().Path())
+		g.addPaths([]string{rc.URI().Path()})
 	}, g.win)
 	d.SetFilter(storage.NewExtensionFileFilter([]string{
 		".png", ".jpg", ".jpeg", ".jfif", ".webp", ".avif",
@@ -302,33 +374,49 @@ func (g *gui) onAddFolder() {
 		if err != nil || dir == nil {
 			return
 		}
-		for _, p := range imagesIn(dir.Path()) {
-			g.addPath(p)
-		}
-		g.refreshFiles()
+		g.addPaths(imagesIn(dir.Path()))
 	}, g.win)
 }
 
-func (g *gui) addPath(p string) {
+func (g *gui) addFile(p string) bool {
 	if p == "" {
-		return
+		return false
 	}
-	if st, err := os.Stat(p); err == nil && st.IsDir() {
-		for _, f := range imagesIn(p) {
-			g.addPath(f)
-		}
-		return
+	st, err := os.Stat(p)
+	if err != nil || !st.Mode().IsRegular() {
+		return false
 	}
 	if !imageExts[strings.ToLower(filepath.Ext(p))] {
-		return
+		return false
 	}
-	for _, f := range g.files {
-		if f == p {
-			return
-		}
+	if slices.Contains(g.files, p) {
+		return false
 	}
 	g.files = append(g.files, p)
-	g.refreshFiles()
+	return true
+}
+
+func (g *gui) addPaths(paths []string) {
+	changed := false
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			for _, f := range imagesIn(p) {
+				if g.addFile(f) {
+					changed = true
+				}
+			}
+			continue
+		}
+		if g.addFile(p) {
+			changed = true
+		}
+	}
+	if changed {
+		g.refreshFiles()
+	}
 }
 
 func (g *gui) onRemoveFile() {
@@ -387,10 +475,14 @@ func (g *gui) currentJob() (*job, string) {
 	if len(g.files) == 0 {
 		return nil, "add at least one image first"
 	}
+	quality := int(g.qualitySlide.Value)
+	if isLosslessFormat(g.formatSelect.Selected) {
+		quality = 0
+	}
 	j := &job{
 		files:    append([]string(nil), g.files...),
 		format:   g.formatSelect.Selected,
-		quality:  int(g.qualitySlide.Value),
+		quality:  quality,
 		level:    g.levelSelect.Selected,
 		geometry: strings.TrimSpace(g.geometry.Text),
 		outDir:   strings.TrimSpace(g.outdir.Text),
@@ -414,7 +506,7 @@ func (g *gui) currentJob() (*job, string) {
 }
 
 func (g *gui) onRun() {
-	if g.running {
+	if g.isRunning {
 		return
 	}
 	j, problem := g.currentJob()
@@ -422,29 +514,46 @@ func (g *gui) onRun() {
 		g.status.SetText(problem)
 		return
 	}
+	g.savePrefs()
+	g.startJob(j)
+}
 
-	bin, err := findEgomat()
-	if err != "" {
-		g.status.SetText(err)
-		g.log.SetText(err)
+func (g *gui) startJob(j *job) {
+	if g.isRunning || j == nil {
+		return
+	}
+	if problem := j.validate(); problem != "" {
+		g.status.SetText(problem)
 		return
 	}
 
-	g.savePrefs()
+	bin, err := findEgomat()
+	if err != nil {
+		msg := err.Error()
+		g.status.SetText(msg)
+		g.log.SetText(msg)
+		return
+	}
+
 	g.lastJob = j
+	g.logLines = g.logLines[:0]
 	g.log.SetText("")
-	g.running = true
+	g.isRunning = true
 	g.runBtn.Disable()
 	g.cancelBtn.Enable()
+	g.syncTray()
 	g.status.SetText("Running egomat " + j.action + "…")
 
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	g.cancel = cancel
+	g.jobDone = done
 
 	go func() {
 		err := runJob(ctx, bin, j, func(line string) {
 			fyne.Do(func() { g.appendLog(line) })
 		})
+		close(done)
 		fyne.Do(func() { g.finishJob(j, err) })
 	}()
 }
@@ -453,11 +562,11 @@ func (g *gui) repeatLast() {
 	if g.lastJob == nil {
 		return
 	}
-	if !g.visible {
+	if !g.isVisible {
 		g.showWindow()
 	}
-	if !g.running {
-		g.onRun()
+	if !g.isRunning {
+		g.startJob(g.lastJob)
 	}
 }
 
@@ -469,44 +578,39 @@ func (g *gui) onCancel() {
 }
 
 func (g *gui) finishJob(j *job, err error) {
-	g.running = false
+	g.isRunning = false
 	g.cancel = nil
+	g.jobDone = nil
 	g.runBtn.Enable()
 	g.cancelBtn.Disable()
 
 	text := "Done: " + j.action + " finished."
-	if errors.Is(err, context.Canceled) {
+	title := "Egomat"
+	switch {
+	case errors.Is(err, context.Canceled):
 		text = "Cancelled."
-	} else if err != nil {
+		title = "Egomat — cancelled"
+	case err != nil:
 		text = "Failed: " + err.Error()
+		title = "Egomat — failed"
 	}
 	g.status.SetText(text)
 	g.syncTray()
-
-	title := "Egomat"
-	if err != nil {
-		title = "Egomat — failed"
+	if !g.isQuitting {
+		g.app.SendNotification(fyne.NewNotification(title, text))
 	}
-	g.app.SendNotification(fyne.NewNotification(title, text))
 }
 
 // maxLogLines keeps the log entry bounded during long jobs: once the
-// cap is reached, the oldest line is dropped for each new one.
+// cap is reached, the oldest lines are dropped for each new one.
 const maxLogLines = 2000
 
 func (g *gui) appendLog(line string) {
-	text := g.log.Text
-	if text == "" {
-		text = line
-	} else {
-		text = text + "\n" + line
+	g.logLines = append(g.logLines, strings.Split(line, "\n")...)
+	if len(g.logLines) > maxLogLines {
+		g.logLines = g.logLines[len(g.logLines)-maxLogLines:]
 	}
-	if lines := strings.Count(text, "\n") + 1; lines > maxLogLines {
-		if i := strings.IndexByte(text, '\n'); i >= 0 {
-			text = text[i+1:]
-		}
-	}
-	g.log.SetText(text)
+	g.log.SetText(strings.Join(g.logLines, "\n"))
 }
 
 func (g *gui) savePrefs() {

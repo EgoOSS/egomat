@@ -30,9 +30,10 @@ while [ $# -gt 0 ]; do
     --user)   MODE=user; shift ;;
     --system) MODE=system; shift ;;
     --prefix)
-      [ $# -ge 2 ] || { warn "--prefix needs a value"; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { warn "--prefix needs a value"; exit 2; }
       PREFIX_ARG=$2; PREFIX_EXPLICIT=1; shift 2 ;;
     --prefix=*)
+      [ -n "${1#*=}" ] || { warn "--prefix needs a value"; exit 2; }
       PREFIX_ARG=${1#*=}; PREFIX_EXPLICIT=1; shift ;;
     -n|--dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -43,6 +44,10 @@ done
 if [ "$MODE" = system ]; then
   PREFIX=${PREFIX_ARG:-/usr/local}
 else
+  if [ -z "$PREFIX_ARG" ] && [ -z "${HOME:-}" ]; then
+    warn "HOME is not set; pass --prefix DIR"
+    exit 1
+  fi
   PREFIX=${PREFIX_ARG:-$HOME/.local}
 fi
 PREFIX=${PREFIX%/}
@@ -54,7 +59,11 @@ if [ "$MODE" = system ] || [ "$PREFIX_EXPLICIT" -eq 1 ]; then
 else
   DATA_HOME="${XDG_DATA_HOME:-$PREFIX/share}"
 fi
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ -z "${XDG_CONFIG_HOME:-}" ] && [ -z "${HOME:-}" ]; then
+  CONFIG_HOME="$PREFIX/config"
+else
+  CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+fi
 DATA_HOME=$(realpath -m -- "$DATA_HOME") || { warn "could not resolve data directory"; exit 1; }
 CONFIG_HOME=$(realpath -m -- "$CONFIG_HOME") || { warn "could not resolve config directory"; exit 1; }
 
@@ -137,7 +146,7 @@ remove_file() {
 
 remove_dir() {
   local path=$1
-  if [ ! -d "$path" ]; then
+  if [ -L "$path" ] || [ ! -d "$path" ]; then
     return 0
   fi
   if ! safe_path "$path"; then
@@ -173,4 +182,7 @@ if [ "$DRY" -eq 0 ] && command -v update-desktop-database >/dev/null 2>&1; then
   fi
 fi
 
+if [ "$DRY" -eq 0 ] && [ "$clean" -ne 0 ]; then
+  exit 1
+fi
 say "Done."

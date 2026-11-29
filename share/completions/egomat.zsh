@@ -55,11 +55,13 @@ _egomat() {
   # Positional words already typed after the command. Options and their
   # values do not count; "--" ends option parsing.
   want=0
+  local end_opts=0
   for (( i = cmd_i + 1; i < CURRENT; i++ )); do
     word=${words[i]}
     if (( want )); then want=0; continue; fi
+    if (( end_opts )); then pos+=("$word"); continue; fi
     case $word in
-      --) break ;;
+      --) end_opts=1 ;;
       --*=*) ;;
       -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0)
         want=1 ;;
@@ -68,7 +70,7 @@ _egomat() {
     esac
   done
 
-  if [[ ${words[CURRENT]} == -* ]]; then
+  if (( ! end_opts )) && [[ ${words[CURRENT]} == -* ]]; then
     case $cmd in
       "")      opts=(-h --help --quiet --verbose --no-ui --ui) ;;
       convert)
@@ -91,7 +93,7 @@ _egomat() {
               -h --help) ;;
       install)
         opts=(--user --system --prefix --no-kde --no-freedesktop --no-app
-              --gui --no-gui -n --dry-run -h --help) ;;
+              --no-completions --gui --no-gui -n --dry-run -h --help) ;;
       uninstall)
         opts=(--user --system --prefix -n --dry-run -h --help) ;;
       *)       opts=(-h --help) ;;

@@ -2,13 +2,224 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
 
+func TestValidSuffix(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{name: "empty suffix", in: "", want: true},
+		{name: "plain suffix", in: "-web", want: true},
+		{name: "path separator rejected", in: "a/b", want: false},
+		{name: "newline rejected", in: "bad\nname", want: false},
+		{name: "tab rejected", in: "bad\tname", want: false},
+		{name: "escape rejected", in: "bad\x1bname", want: false},
+		{name: "del rejected", in: "bad\x7fname", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := validSuffix(tt.in); got != tt.want {
+				t.Errorf("validSuffix(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsLosslessFormat(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		format string
+		want   bool
+	}{
+		{name: "png is lossless", format: "png", want: true},
+		{name: "tiff uppercase is lossless", format: "TIFF", want: true},
+		{name: "webp is lossy", format: "webp", want: false},
+		{name: "jpg is lossy", format: "jpg", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isLosslessFormat(tt.format); got != tt.want {
+				t.Errorf("isLosslessFormat(%q) = %v, want %v", tt.format, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidGeometry(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{name: "width only", in: "1920", want: true},
+		{name: "width and height", in: "1920x1080", want: true},
+		{name: "uppercase X", in: "1920X1080", want: true},
+		{name: "exact dimensions", in: "800x800!", want: true},
+		{name: "shrink only", in: "1920x>", want: true},
+		{name: "height only", in: "x1080", want: true},
+		{name: "percentage", in: "50%", want: true},
+		{name: "empty rejected", in: "", want: false},
+		{name: "zero width rejected", in: "0", want: false},
+		{name: "zero dimensions rejected", in: "0x0", want: false},
+		{name: "zero height rejected", in: "1920x0", want: false},
+		{name: "triple dimensions rejected", in: "100x200x300", want: false},
+		{name: "leading modifier rejected", in: "<>100", want: false},
+		{name: "non-numeric rejected", in: "abc", want: false},
+		{name: "shell metacharacters rejected", in: "1920;rm -rf /", want: false},
+		{name: "leading dash rejected", in: "-1920", want: false},
+		{name: "punctuation only rejected", in: "!!!", want: false},
+		{name: "modifiers only rejected", in: "<>", want: false},
+		{name: "overlong rejected", in: "1234567890123456789012345678901234567890", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := validGeometry(tt.in); got != tt.want {
+				t.Errorf("validGeometry(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultQuality(t *testing.T) {
+	t.Parallel()
+	if got := defaultQuality("jpg"); got != 88 {
+		t.Errorf("defaultQuality(jpg) = %v, want 88", got)
+	}
+	if got := defaultQuality("AVIF"); got != 60 {
+		t.Errorf("defaultQuality(AVIF) = %v, want 60", got)
+	}
+	if got := defaultQuality("webp"); got != 82 {
+		t.Errorf("defaultQuality(webp) = %v, want 82", got)
+	}
+	if got := defaultQuality("pdf"); got != 90 {
+		t.Errorf("defaultQuality(pdf) = %v, want 90", got)
+	}
+}
+
+func TestIsExecutableFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	nonExec := filepath.Join(dir, "plain")
+	execFile := filepath.Join(dir, "run")
+	if err := os.WriteFile(nonExec, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(execFile, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if isExecutableFile(nonExec) {
+		t.Errorf("isExecutableFile(%q) = true, want false", nonExec)
+	}
+	if !isExecutableFile(execFile) {
+		t.Errorf("isExecutableFile(%q) = false, want true", execFile)
+	}
+	if isExecutableFile(dir) {
+		t.Errorf("isExecutableFile(%q) = true for directory, want false", dir)
+	}
+}
+
+func TestImagesIn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outside := t.TempDir()
+
+	for _, name := range []string{"b.png", "a.JPG", ".hidden.png", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub.png"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "linked.png")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "missing.png"), filepath.Join(dir, "broken.png")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := imagesIn(dir)
+	want := []string{filepath.Join(dir, "a.JPG"), filepath.Join(dir, "b.png")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("imagesIn() = %v, want %v", got, want)
+	}
+}
+
+func TestJobValidate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		job     job
+		wantErr bool
+	}{
+		{
+			name:    "valid convert job",
+			job:     job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp", quality: 80},
+			wantErr: false,
+		},
+		{
+			name:    "empty files rejected",
+			job:     job{action: "convert", format: "webp"},
+			wantErr: true,
+		},
+		{
+			name:    "nul byte in file rejected",
+			job:     job{action: "convert", files: []string{"/tmp/a\x00.png"}, format: "webp"},
+			wantErr: true,
+		},
+		{
+			name:    "nul byte in outdir rejected",
+			job:     job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp", outDir: "/out\x00"},
+			wantErr: true,
+		},
+		{
+			name:    "out of range quality rejected",
+			job:     job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp", quality: 101},
+			wantErr: true,
+		},
+		{
+			name:    "invalid geometry rejected",
+			job:     job{action: "resize", files: []string{"/tmp/a.png"}, geometry: "0x0"},
+			wantErr: true,
+		},
+		{
+			name:    "escape char in suffix rejected",
+			job:     job{action: "optimize", files: []string{"/tmp/a.png"}, level: "light", suffix: "x\x1by"},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := tt.job.validate()
+			if (got != "") != tt.wantErr {
+				t.Errorf("validate() = %q, wantErr = %v", got, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestJobArgs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		job  job
@@ -42,6 +253,7 @@ func TestJobArgs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := tt.job.args()
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("args() = %v, want %v", got, tt.want)
@@ -51,40 +263,14 @@ func TestJobArgs(t *testing.T) {
 }
 
 func TestJobArgsUnknownAction(t *testing.T) {
+	t.Parallel()
 	if got := (&job{action: "nope"}).args(); got != nil {
 		t.Errorf("args() = %v, want nil", got)
 	}
 }
 
-func TestValidGeometry(t *testing.T) {
-	valid := []string{"1920", "1920x1080", "1920X1080", "800x800!", "1920x>", "x1080", "50%"}
-	for _, g := range valid {
-		if !validGeometry(g) {
-			t.Errorf("validGeometry(%q) = false, want true", g)
-		}
-	}
-	invalid := []string{"", "abc", "1920;rm -rf /", "-1920", "!!!", "<>",
-		"1234567890123456789012345678901234567890"}
-	for _, g := range invalid {
-		if validGeometry(g) {
-			t.Errorf("validGeometry(%q) = true, want false", g)
-		}
-	}
-}
-
-func TestDefaultQuality(t *testing.T) {
-	if got := defaultQuality("jpg"); got != 88 {
-		t.Errorf("defaultQuality(jpg) = %v, want 88", got)
-	}
-	if got := defaultQuality("AVIF"); got != 60 {
-		t.Errorf("defaultQuality(AVIF) = %v, want 60", got)
-	}
-	if got := defaultQuality("webp"); got != 82 {
-		t.Errorf("defaultQuality(webp) = %v, want 82", got)
-	}
-}
-
 func TestRunJobReportsMissingBinary(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -96,5 +282,54 @@ func TestRunJobReportsMissingBinary(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(lines, "\n"), "converted") {
 		t.Errorf("runJob() emitted success text: %v", lines)
+	}
+}
+
+func TestRunJobCancelTerminatesProcessGroup(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "cleaned")
+	script := filepath.Join(dir, "fake-egomat")
+	content := "#!/usr/bin/env bash\n" +
+		"trap 'echo clean > \"" + marker + "\"; exit 143' TERM\n" +
+		"sleep 30 &\n" +
+		"echo started\n" +
+		"wait\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	j := &job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp"}
+	done := make(chan error, 1)
+	go func() {
+		done <- runJob(ctx, script, j, func(s string) {
+			if s == "started" {
+				close(started)
+			}
+		})
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fake script did not start in time")
+	}
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("runJob() error = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("runJob() did not finish promptly after cancel")
+	}
+
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("expected TERM cleanup marker %s to exist: %v", marker, err)
 	}
 }

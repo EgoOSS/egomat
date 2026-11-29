@@ -751,6 +751,152 @@ check "installer did not write through the symlink" bash -c \
 check "installer wrote a real file at the destination" bash -c \
   "test -f '$LINKED/share/applications/egomat.desktop' && ! test -L '$LINKED/share/applications/egomat.desktop'"
 
+# --- extra hardening regressions -------------------------------------------
+hard="$TMP/hardening"
+mkdir -p -- "$hard"
+cp -- "$TMP/photo.png" "$hard/+plus.png"
+cp -- "$TMP/photo.png" "$hard/a%d.png"
+"$IM" -size 10x10 xc:black "$hard/a0.png" 2>/dev/null
+
+check "a name starting with + converts safely" bash -c \
+  "cd '$hard' && '$EGOMAT' convert -f webp -o '$hard/plusout' -- '+plus.png' >/dev/null 2>&1 &&
+   test -s '$hard/plusout/+plus.webp'"
+check "a name containing %d reads itself, not a0" bash -c \
+  "cd '$hard' && '$EGOMAT' convert -f webp -o '$hard/pctout' -- 'a%d.png' >/dev/null 2>&1 &&
+   '$EGOMAT' info '$hard/pctout/a%d.webp' | grep -q 'pixels : 640 480'"
+check "output directory containing % converts cleanly" bash -c \
+  "'$EGOMAT' convert -f webp -o '$hard/100%dir' '$TMP/photo.png' >/dev/null 2>&1 &&
+   test -s '$hard/100%dir/photo.webp'"
+check "output directory containing % optimizes cleanly" bash -c \
+  "'$EGOMAT' optimize -l light --force -o '$hard/100%opt' '$TMP/photo.png' >/dev/null 2>&1 &&
+   test -s '$hard/100%opt/photo.png'"
+
+check "info leaves no temp files on bracketed or weird names" bash -c \
+  "'$EGOMAT' info '$tree/sub/with space [x].png' '$untrusted/payload.phps' >/dev/null &&
+   ! compgen -G '$tree/sub/.egomat-*' >/dev/null &&
+   ! compgen -G '$untrusted/.egomat-*' >/dev/null"
+check "info prints single-line dimensions for multi-frame GIF" bash -c \
+  "[ \"\$('$EGOMAT' info '$TMP/anim.gif' | grep -c '300 300')\" -eq 1 ] &&
+   ! '$EGOMAT' info '$TMP/anim.gif' | grep -q '300 300300'"
+check "info on symlink reports target byte size" bash -c \
+  "ln -sf '$TMP/photo.png' '$hard/link.png' &&
+   target_sz=\$(stat -c %s '$TMP/photo.png') &&
+   '$EGOMAT' info '$hard/link.png' | grep -q \"size   : \$target_sz \""
+check "info refuses unknown options" bash -c \
+  "! '$EGOMAT' info --bogus '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' info -r '$TMP/photo.png' >/dev/null 2>&1"
+
+check "resize accepts -- before a leading-dash filename" bash -c \
+  "cp '$TMP/photo.png' '$hard/-dash.png' &&
+   cd '$hard' && '$EGOMAT' resize 100 -- -dash.png >/dev/null 2>&1 &&
+   test -s '$hard/-dash-resized.png'"
+check "zero and malformed resize geometries are refused" bash -c \
+  "! '$EGOMAT' resize 0 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 0x1080 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 1920x0 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 100x200x300 '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize '<>100' '$TMP/photo.png' >/dev/null 2>&1"
+check "empty --outdir= and --resize= are refused" bash -c \
+  "! '$EGOMAT' convert -f webp --outdir= '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' convert -f webp --resize= '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' optimize --outdir= '$TMP/photo.png' >/dev/null 2>&1 &&
+   ! '$EGOMAT' resize 100 --outdir= '$TMP/photo.png' >/dev/null 2>&1"
+
+if command -v ffmpeg >/dev/null 2>&1; then
+  FFONLY="$hard/ffonly"
+  mkdir -p -- "$FFONLY"
+  ln -s "$(command -v ffmpeg)" "$FFONLY/ffmpeg"
+  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename; do
+    tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$FFONLY/$tool"
+  done
+  check "ffmpeg fallback refuses unsupported percentage resize instead of guessing" bash -c \
+    "! env PATH='$FFONLY' '$EGOMAT' resize 50% -o '$hard/ffout' '$TMP/photo.png' >/dev/null 2>&1 &&
+     ! test -e '$hard/ffout/photo-resized.png'"
+fi
+
+if command -v avifenc >/dev/null 2>&1; then
+  AVIFONLY="$hard/avifonly"
+  mkdir -p -- "$AVIFONLY"
+  ln -s "$(command -v avifenc)" "$AVIFONLY/avifenc"
+  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename grep; do
+    tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$AVIFONLY/$tool"
+  done
+  check "avifenc honors quality direction (q90 >= q10)" bash -c \
+    "env PATH='$AVIFONLY' '$EGOMAT' convert -f avif -q 90 -s -q90 -o '$hard/avifout' '$TMP/photo.png' >/dev/null 2>&1 &&
+     env PATH='$AVIFONLY' '$EGOMAT' convert -f avif -q 10 -s -q10 -o '$hard/avifout' '$TMP/photo.png' >/dev/null 2>&1 &&
+     [ \$(stat -c %s '$hard/avifout/photo-q90.avif') -ge \$(stat -c %s '$hard/avifout/photo-q10.avif') ]"
+fi
+
+check "convert --overwrite refuses to overwrite an existing directory" bash -c \
+  "mkdir -p '$hard/dirclash/photo.webp' &&
+   ! '$EGOMAT' convert -f webp --overwrite -o '$hard/dirclash' '$TMP/photo.png' >/dev/null 2>&1 &&
+   test -d '$hard/dirclash/photo.webp'"
+
+ro_src="$hard/ro_src"
+mkdir -p -- "$ro_src" "$hard/ro_out"
+cp -- "$TMP/photo.png" "$ro_src/photo.png"
+chmod 555 -- "$ro_src"
+check "optimize with --outdir works when source directory is read-only" bash -c \
+  "'$EGOMAT' optimize -l light --force -o '$hard/ro_out' '$ro_src/photo.png' >/dev/null 2>&1 &&
+   test -s '$hard/ro_out/photo.png'"
+chmod 755 -- "$ro_src"
+
+cp -- "$TMP/photo.png" "$hard/readonly.png"
+chmod 444 -- "$hard/readonly.png"
+check "optimize handles and preserves read-only 0444 files" bash -c \
+  "'$EGOMAT' optimize -l light --force '$hard/readonly.png' >/dev/null 2>&1 &&
+   [ \"\$(stat -c %a '$hard/readonly.png')\" = 444 ]"
+chmod 644 -- "$hard/readonly.png"
+
+nldir=$'dir_nl\n'
+mkdir -p -- "$hard/$nldir"
+cp -- "$TMP/photo.png" "$hard/$nldir/p.png"
+printf '%s\0' "$hard/$nldir/p.png" >"$hard/nl0.list"
+check "paths ending in newline survive --files-from0" bash -c \
+  "'$EGOMAT' convert -f webp --files-from0 '$hard/nl0.list' >/dev/null 2>&1 &&
+   test -s '$hard/$nldir/p.webp'"
+
+check "Turkish locale does not break format or level case folding" bash -c \
+  "LC_ALL=tr_TR.UTF-8 '$EGOMAT' convert --dry-run -f WEBP -q 80 '$TMP/photo.png' | grep -q 'would convert' &&
+   LC_ALL=tr_TR.UTF-8 '$EGOMAT' optimize --dry-run -l LIGHT '$TMP/photo.png' | grep -q 'level light'"
+
+check "installer and uninstaller refuse empty --prefix" bash -c \
+  "! '$ROOT/install.sh' --prefix= --dry-run >/dev/null 2>&1 &&
+   ! '$ROOT/uninstall.sh' --prefix= --dry-run >/dev/null 2>&1"
+
+PCTPFX="$hard/100%pfx"
+check "installer escapes % in desktop entries and keeps % in shell scripts" bash -c \
+  "'$ROOT/install.sh' --prefix '$PCTPFX' --no-kde >/dev/null 2>&1 &&
+   grep -q '100%%pfx' '$PCTPFX/share/applications/egomat.desktop' &&
+   grep -q '100%pfx' '$PCTPFX/share/nautilus/scripts/Egomat/Egomat...'"
+
+INJPFX="$hard/inj\$(id)"
+check "installer escapes shell metacharacters in Nautilus script" bash -c \
+  "'$ROOT/install.sh' --prefix '$INJPFX' --no-kde >/dev/null 2>&1 &&
+   grep -F -q '\\\$(id)' '$INJPFX/share/nautilus/scripts/Egomat/Egomat...' &&
+   bash -n '$INJPFX/share/nautilus/scripts/Egomat/Egomat...'"
+
+DIRLINK="$hard/dirlink"
+mkdir -p -- "$DIRLINK/share" "$hard/dirlink_outside"
+ln -s -- "$hard/dirlink_outside" "$DIRLINK/share/applications"
+check "installer refuses directory symlink redirecting outside install tree" bash -c \
+  "! '$ROOT/install.sh' --prefix '$DIRLINK' --no-kde --no-freedesktop >/dev/null 2>&1 &&
+   test ! -e '$hard/dirlink_outside/egomat.desktop'"
+
+ROUNINST="$hard/rouninst"
+check "uninstaller exits non-zero when a managed file cannot be removed" bash -c \
+  "'$ROOT/install.sh' --prefix '$ROUNINST' --no-kde --no-freedesktop --no-completions >/dev/null 2>&1 &&
+   chmod 555 '$ROUNINST/bin' &&
+   ! '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1 &&
+   chmod 755 '$ROUNINST/bin' &&
+   '$ROOT/uninstall.sh' --prefix '$ROUNINST' >/dev/null 2>&1"
+
+check "bash completion lists --no-completions for install" bash -c \
+  "source '$ROOT/share/completions/egomat.bash'
+   COMP_WORDS=(egomat install --no-c); COMP_CWORD=2
+   _egomat_complete
+   [[ \" \${COMPREPLY[*]} \" == *--no-completions* ]]"
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "all $checks checks passed"

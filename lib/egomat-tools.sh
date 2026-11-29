@@ -35,26 +35,43 @@ im() {
   fi
 }
 
-# Print "WIDTH HEIGHT" for an image, or nothing when it cannot be read.
-img_dims() {
-  local f=$1 m out=""
-  f=$(safe_path "$f")
+# Assign "WIDTH HEIGHT" for an image into variable $1, or empty when unreadable.
+# Avoids spawning a subshell for im_safe_source when called via img_dims_to.
+img_dims_to() {
+  local _var=$1 f=$2 m out="" im_src
+  safe_path_to f "$f"
   im_safe_source "$f"
-  f=$EGOMAT_IM_SOURCE
+  im_src=$EGOMAT_IM_SOURCE
   if m=$(detect_magick); then
     if [ "$m" = magick ]; then
-      out=$(magick identify -format '%w %h' "$f" 2>/dev/null)
+      out=$(magick identify -quiet -format '%w %h\n' "$im_src" 2>/dev/null)
+    elif have identify; then
+      out=$(identify -quiet -format '%w %h\n' "$im_src" 2>/dev/null)
     else
-      out=$(identify -format '%w %h' "$f" 2>/dev/null)
+      out=$(im "$im_src" -format '%w %h\n' info: 2>/dev/null)
     fi
+    out=${out%%$'\n'*}
   fi
   if [ -z "$out" ] && have ffprobe; then
     out=$(ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 \
-      -show_entries stream=width,height -of csv=p=0 "$f" 2>/dev/null)
+      -show_entries stream=width,height -of csv=p=0 "$im_src" 2>/dev/null)
     out=${out%%$'\n'*}
     out=${out//,/ }
   fi
-  printf '%s\n' "$out"
+  im_safe_cleanup
+  printf -v "$_var" '%s' "$out"
+}
+
+# Print "WIDTH HEIGHT" for an image, or nothing when it cannot be read.
+img_dims() {
+  local _had_wd=0 _dims=""
+  [ -n "${EGOMAT_WORKDIR-}" ] && _had_wd=1
+  img_dims_to _dims "$1"
+  if [ "$_had_wd" -eq 0 ] && [ -n "${EGOMAT_WORKDIR-}" ] && [ -d "$EGOMAT_WORKDIR" ]; then
+    rm -rf -- "$EGOMAT_WORKDIR"
+    EGOMAT_WORKDIR=""
+  fi
+  printf '%s\n' "$_dims"
 }
 
 # ---------------------------------------------------------------------------
@@ -63,7 +80,7 @@ img_dims() {
 
 # Translate an ImageMagick-style geometry into an ffmpeg scale filter.
 # Prints an empty line when the geometry cannot be expressed (callers then
-# skip resizing rather than guessing).
+# refuse the fallback rather than guessing or silently dropping the resize).
 ffmpeg_scale() {
   local g=${1-} w="" h="" force=0
   if [ -z "$g" ]; then
@@ -71,7 +88,19 @@ ffmpeg_scale() {
     return 0
   fi
   case $g in
+    *'>'*|*'<'*|*'^'*|*'%'*)
+      printf '\n'
+      return 0
+      ;;
+  esac
+  case $g in
     *'!'*) force=1; g=${g%'!'} ;;
+  esac
+  case $g in
+    *[!0-9xX]*)
+      printf '\n'
+      return 0
+      ;;
   esac
   case $g in
     *[xX]*)
@@ -80,8 +109,11 @@ ffmpeg_scale() {
       ;;
     *) w=$g; h="" ;;
   esac
-  w=${w%%[!0-9]*}
-  h=${h%%[!0-9]*}
+  if { [ -n "$w" ] && [ "$w" -eq 0 ] 2>/dev/null; } ||
+     { [ -n "$h" ] && [ "$h" -eq 0 ] 2>/dev/null; }; then
+    printf '\n'
+    return 0
+  fi
   if [ -n "$w" ] && [ -n "$h" ]; then
     if [ "$force" -eq 1 ]; then
       printf 'scale=%s:%s\n' "$w" "$h"

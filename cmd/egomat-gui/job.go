@@ -9,8 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 type job struct {
@@ -25,13 +29,24 @@ type job struct {
 	backup   bool
 }
 
-var geometryRe = regexp.MustCompile(`^[0-9xX!<>%^]+$`)
+var (
+	geometryRe   = regexp.MustCompile(`^([0-9]+%?([xX]([0-9]+%?)?)?|[xX][0-9]+%?)[!<>^]*$`)
+	nonzeroDigit = regexp.MustCompile(`[1-9]`)
+)
 
 // validSuffix mirrors the CLI's suffix_is_safe: a suffix becomes part of
-// the output file name, so it must not carry a path separator or a
+// the output file name, so it must not carry a path separator or any ASCII
 // control character.
 func validSuffix(s string) bool {
-	return !strings.ContainsAny(s, "/\x00\n\r\t")
+	if strings.ContainsRune(s, '/') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // validFormat and validLevel keep the values the window offers the same
@@ -45,9 +60,18 @@ var validLevels = map[string]bool{
 	"light": true, "balanced": true, "aggressive": true,
 }
 
-// validGeometry mirrors the CLI's check_geometry: only geometry
-// characters, at least one digit, and bounded in length, so nonsense
-// never reaches the backends.
+func isLosslessFormat(format string) bool {
+	switch strings.ToLower(format) {
+	case "png", "gif", "bmp", "tiff", "tif", "ico":
+		return true
+	default:
+		return false
+	}
+}
+
+// validGeometry mirrors the CLI's check_geometry: valid ImageMagick
+// resize syntax, non-zero dimension digits, and bounded in length so
+// nonsense never reaches the backends.
 func validGeometry(g string) bool {
 	if len(g) == 0 || len(g) > 32 {
 		return false
@@ -55,7 +79,18 @@ func validGeometry(g string) bool {
 	if !geometryRe.MatchString(g) {
 		return false
 	}
-	return strings.ContainsAny(g, "0123456789")
+	core := strings.TrimRight(g, "!<>^")
+	core = strings.ReplaceAll(core, "%", "")
+	if w, h, hasX := strings.Cut(strings.ToLower(core), "x"); hasX {
+		if w != "" && !nonzeroDigit.MatchString(w) {
+			return false
+		}
+		if h != "" && !nonzeroDigit.MatchString(h) {
+			return false
+		}
+		return w != "" || h != ""
+	}
+	return nonzeroDigit.MatchString(core)
 }
 
 func defaultQuality(format string) float64 {
@@ -65,33 +100,43 @@ func defaultQuality(format string) float64 {
 		return 88
 	case "avif":
 		return 60
+	case "pdf":
+		return 90
 	default:
 		return 82
 	}
 }
 
-func itoa(i int) string { return fmt.Sprintf("%d", i) }
+func itoa(i int) string { return strconv.Itoa(i) }
 
-func findEgomat() (string, string) {
+func isExecutableFile(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return st.Mode().IsRegular() && st.Mode()&0o111 != 0
+}
+
+func findEgomat() (string, error) {
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		for _, name := range []string{"egomat", "egomat.exe"} {
 			cand := filepath.Join(dir, name)
-			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-				return cand, ""
+			if isExecutableFile(cand) {
+				return cand, nil
 			}
 		}
 	}
 	if p, err := exec.LookPath("egomat"); err == nil {
-		return p, ""
+		return p, nil
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		cand := filepath.Join(home, ".local", "bin", "egomat")
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand, ""
+		if isExecutableFile(cand) {
+			return cand, nil
 		}
 	}
-	return "", "egomat is not on PATH. Install the CLI (./install.sh) or place egomat next to egomat-gui."
+	return "", errors.New("egomat is not on PATH; install the CLI (./install.sh) or place egomat next to egomat-gui")
 }
 
 func imagesIn(dir string) []string {
@@ -99,26 +144,46 @@ func imagesIn(dir string) []string {
 	if err != nil {
 		return nil
 	}
-	var out []string
+	out := []string{}
 	for _, e := range ents {
-		if e.IsDir() {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || e.IsDir() {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
+		p := filepath.Join(dir, name)
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
 		if imageExts[strings.ToLower(filepath.Ext(p))] {
 			out = append(out, p)
 		}
 	}
+	slices.Sort(out)
 	return out
 }
 
 // validate reports the first problem with the job settings, or an empty
 // string when they are acceptable.
 func (j *job) validate() string {
+	if len(j.files) == 0 {
+		return "add at least one image first"
+	}
+	for _, f := range j.files {
+		if f == "" || strings.IndexByte(f, 0) >= 0 {
+			return "input file path is invalid"
+		}
+	}
+	if strings.IndexByte(j.outDir, 0) >= 0 {
+		return "output folder path is invalid"
+	}
 	switch j.action {
 	case "convert":
 		if !validFormats[strings.ToLower(j.format)] {
 			return "choose a supported target format"
+		}
+		if j.quality < 0 || j.quality > 100 {
+			return "quality must be between 1 and 100"
 		}
 	case "optimize":
 		if j.level != "" && !validLevels[strings.ToLower(j.level)] {
@@ -135,7 +200,7 @@ func (j *job) validate() string {
 		return "choose an action first"
 	}
 	if !validSuffix(j.suffix) {
-		return "the suffix must not contain '/'"
+		return "the suffix must not contain '/' or control characters"
 	}
 	return ""
 }
@@ -153,7 +218,8 @@ func (j *job) args() []string {
 		if j.suffix != "" {
 			args = append(args, "-s", j.suffix)
 		}
-		return append(args, append([]string{"--"}, j.files...)...)
+		args = append(args, "--")
+		return append(args, j.files...)
 	case "optimize":
 		args := []string{"optimize"}
 		if j.level != "" {
@@ -168,11 +234,10 @@ func (j *job) args() []string {
 		if j.suffix != "" {
 			args = append(args, "-s", j.suffix)
 		}
-		return append(args, append([]string{"--"}, j.files...)...)
+		args = append(args, "--")
+		return append(args, j.files...)
 	case "resize":
-		// resize takes GEOMETRY first and only accepts "--" directly after
-		// it; the "--" before the file list keeps any file name from being
-		// parsed as an option.
+		// Pass options before "--" so leading-dash file names stay positional inputs.
 		args := []string{"resize", j.geometry}
 		if j.outDir != "" {
 			args = append(args, "-o", j.outDir)
@@ -180,31 +245,49 @@ func (j *job) args() []string {
 		if j.suffix != "" {
 			args = append(args, "-s", j.suffix)
 		}
-		return append(args, append([]string{"--"}, j.files...)...)
+		args = append(args, "--")
+		return append(args, j.files...)
 	default:
 		return nil
 	}
 }
 
 func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
+	if j == nil {
+		return errors.New("missing job")
+	}
+	if problem := j.validate(); problem != "" {
+		return errors.New(problem)
+	}
 	args := j.args()
 	if len(args) == 0 {
 		return errors.New("unknown action")
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	// Put egomat and its image backends in their own process group so
+	// cancellation sends SIGTERM to the entire group, letting egomat's trap
+	// remove temporary files and stopping orphaned encoders.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	}
+	cmd.WaitDelay = 3 * time.Second
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("creating stdout pipe: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("creating stderr pipe: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
-		return err
+		return fmt.Errorf("starting egomat: %w", err)
 	}
 
 	var wg sync.WaitGroup
