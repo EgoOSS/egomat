@@ -274,6 +274,24 @@ stderr says how many inputs were left unprocessed. Skipped inputs (non-images
 found by `--recursive` or outputs skipped by `--on-conflict skip`) and no-op
 results such as `already optimal` are not failures and do not stop the batch.
 
+### Exit codes
+
+Egomat's exit codes are stable; scripts may rely on them. The same list is
+in `egomat help`.
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Success, including no-ops and skipped inputs. |
+| 1 | Complete failure: the command failed outright, or every input failed. |
+| 2 | Invalid usage: bad or missing options and arguments. |
+| 3 | Partial failure: some inputs failed and others did not. |
+| 4 | Missing dependency: a required tool or installation component is not installed. |
+| 128 + signal | Interrupted: 129 (SIGHUP), 130 (SIGINT), 143 (SIGTERM). |
+
+A batch that converts some files and fails on others exits 3; a batch where
+nothing succeeded exits 1. Skipped inputs (non-images, `--on-conflict skip`)
+are never failures, so a run that only skipped things still exits 0.
+
 ### Resize
 
 Resize writes a new file in the source format, with `-resized` added to the

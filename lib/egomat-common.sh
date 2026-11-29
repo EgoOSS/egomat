@@ -67,9 +67,58 @@ log_error() {
   printf 'egomat: error: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
+# ---------------------------------------------------------------------------
+# Exit codes. These are stable and documented in README.md and "egomat help";
+# scripts may rely on them:
+#
+#   0                success: every input was processed without failure
+#                    (including no-ops and skipped inputs)
+#   1                complete failure: the command failed outright, or every
+#                    input failed
+#   2                invalid usage: bad or missing options and arguments
+#   3                partial failure: some inputs failed and others did not
+#   4                missing dependency: a required tool or component is
+#                    not installed
+#   128 + signal    interrupted (129 SIGHUP, 130 SIGINT, 143 SIGTERM)
+# ---------------------------------------------------------------------------
+EGOMAT_EXIT_SUCCESS=0
+EGOMAT_EXIT_FAILURE=1
+EGOMAT_EXIT_USAGE=2
+EGOMAT_EXIT_PARTIAL=3
+EGOMAT_EXIT_DEPENDENCY=4
+
 die() {
   log_error "$@"
-  exit 1
+  exit "$EGOMAT_EXIT_FAILURE"
+}
+
+# A wrong command line: unknown options, missing or invalid values,
+# unreadable file lists. Nothing was processed.
+die_usage() {
+  log_error "$@"
+  exit "$EGOMAT_EXIT_USAGE"
+}
+
+# A required tool or installation component is missing, so the command
+# cannot run at all.
+die_dependency() {
+  log_error "$@"
+  exit "$EGOMAT_EXIT_DEPENDENCY"
+}
+
+# Map a finished batch onto the documented exit codes: success when nothing
+# failed, partial failure when some inputs failed and others did not, and
+# complete failure when every input failed. $1 is the number of failed
+# inputs, $2 the number of inputs processed without failure.
+egomat_batch_exit() {
+  local failed=${1:-0} ok=${2:-0}
+  if [ "$failed" -le 0 ]; then
+    printf '%d\n' "$EGOMAT_EXIT_SUCCESS"
+  elif [ "$ok" -gt 0 ]; then
+    printf '%d\n' "$EGOMAT_EXIT_PARTIAL"
+  else
+    printf '%d\n' "$EGOMAT_EXIT_FAILURE"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -457,20 +506,20 @@ read_file_list() {
   EGOMAT_LIST_ENTRIES=()
   if [ "$src" = - ]; then
     if [ "$EGOMAT_STDIN_LIST_USED" -eq 1 ]; then
-      die "$cmd: standard input can only be listed once"
+      die_usage "$cmd: standard input can only be listed once"
     fi
     if [ -t 0 ]; then
-      die "$cmd: cannot read the file list from a terminal (pipe it in, or name a file)"
+      die_usage "$cmd: cannot read the file list from a terminal (pipe it in, or name a file)"
     fi
     EGOMAT_STDIN_LIST_USED=1
     read_list_stream "$delim"
     return 0
   fi
   if [ -d "$src" ]; then
-    die "$cmd: file list is a directory: $src"
+    die_usage "$cmd: file list is a directory: $src"
   fi
-  [ -r "$src" ] || die "$cmd: cannot read file list: $src"
-  read_list_stream "$delim" <"$src" || die "$cmd: cannot read file list: $src"
+  [ -r "$src" ] || die_usage "$cmd: cannot read file list: $src"
+  read_list_stream "$delim" <"$src" || die_usage "$cmd: cannot read file list: $src"
 }
 
 # Handle the --files-from/--files-from0 options for the command in $1:
@@ -501,7 +550,7 @@ expand_inputs() {
       EGOMAT_INPUT_FILES+=("$item")
     elif [ -d "$item" ]; then
       if [ "${OPT_RECURSIVE:-0}" -ne 1 ]; then
-        die "$cmd: input is a directory (use --recursive): $item"
+        die_usage "$cmd: input is a directory (use --recursive): $item"
       fi
       safe_path_to item_safe "$item"
       while IFS= read -r -d '' f; do

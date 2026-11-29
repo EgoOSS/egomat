@@ -102,6 +102,14 @@ path, the converted/optimized/already optimal/not smaller/
 skipped/failed counts with saved bytes and percentage savings, and
 the elapsed time for runs that take a second or more.
 
+Exit status (stable; scripts may rely on it):
+  0    success, including no-ops and skipped inputs
+  1    complete failure: the command failed, or every input failed
+  2    invalid usage: bad or missing options and arguments
+  3    partial failure: some inputs failed and others did not
+  4    missing dependency: a required tool is not installed
+  128+SIG  interrupted: 129 (SIGHUP), 130 (SIGINT), 143 (SIGTERM)
+
 Examples:
   $EGOMAT_NAME convert -f webp -q 80 -- *.png
   $EGOMAT_NAME convert -f avif -r 1920 -o "\$HOME/web" -- images/*.jpg
@@ -709,7 +717,7 @@ _menu_convert_custom() {
   fmt=$(norm_format "$fmt")
   if ! format_supported "$fmt"; then
     ui_error "$EGOMAT_NAME" "Unsupported format: $(sanitize_display "$fmt")"
-    exit 1
+    exit "$EGOMAT_EXIT_USAGE"
   fi
   cmd_convert -f "$fmt" -- "$@"
 }
@@ -720,7 +728,7 @@ _menu_resize_ask() {
   [ -n "$geo" ] || exit 0
   if ! check_geometry "$geo"; then
     ui_error "$EGOMAT_NAME" "Invalid size: $(sanitize_display "$geo")"
-    exit 1
+    exit "$EGOMAT_EXIT_USAGE"
   fi
   cmd_resize "$geo" -- "$@"
 }
@@ -732,7 +740,7 @@ cmd_menu() {
   fi
   local verb=${1-}
   [ $# -gt 0 ] && shift
-  [ -n "$verb" ] || die "menu: no action given (try '$EGOMAT_NAME help')"
+  [ -n "$verb" ] || die_usage "menu: no action given (try '$EGOMAT_NAME help')"
 
   local param=""
   case $verb in
@@ -749,7 +757,7 @@ cmd_menu() {
 
   if [ $# -eq 0 ]; then
     ui_error "$EGOMAT_NAME" "No files selected."
-    exit 1
+    exit "$EGOMAT_EXIT_USAGE"
   fi
 
   case $verb in
@@ -757,7 +765,7 @@ cmd_menu() {
       case $param in
         '')
           ui_error "$EGOMAT_NAME" "No target format given."
-          exit 1
+          exit "$EGOMAT_EXIT_USAGE"
           ;;
         custom)
           _menu_convert_custom "$@"
@@ -766,7 +774,7 @@ cmd_menu() {
           param=$(norm_format "$param")
           if ! format_supported "$param"; then
             ui_error "$EGOMAT_NAME" "Unsupported format: $(sanitize_display "$param")"
-            exit 1
+            exit "$EGOMAT_EXIT_USAGE"
           fi
           cmd_convert -f "$param" -- "$@"
           ;;
@@ -785,7 +793,7 @@ cmd_menu() {
       fi
       if [ -z "$level" ]; then
         ui_error "$EGOMAT_NAME" "Unknown optimization level: $(sanitize_display "$param")"
-        exit 1
+        exit "$EGOMAT_EXIT_USAGE"
       fi
       cmd_optimize -l "$level" -- "$@"
       ;;
@@ -795,7 +803,7 @@ cmd_menu() {
       else
         if ! check_geometry "$param"; then
           ui_error "$EGOMAT_NAME" "Invalid size: $(sanitize_display "$param")"
-          exit 1
+          exit "$EGOMAT_EXIT_USAGE"
         fi
         cmd_resize "$param" -- "$@"
       fi
@@ -804,7 +812,7 @@ cmd_menu() {
       cmd_info -- "$@"
       ;;
     *)
-      die "menu: unknown action: $verb"
+      die_usage "menu: unknown action: $verb"
       ;;
   esac
 }
@@ -818,7 +826,7 @@ cmd_assistant() {
     return 0
   fi
   if ! have kdialog && ! have zenity; then
-    die "assistant: needs kdialog or zenity. Use '$EGOMAT_NAME help' for the command line."
+    die_dependency "assistant: needs kdialog or zenity. Use '$EGOMAT_NAME help' for the command line."
   fi
   [ "${1-}" = "--" ] && shift
 
@@ -873,7 +881,7 @@ cmd_assistant() {
     optimize-balanced) cmd_optimize -l balanced -- "${files[@]}" ;;
     optimize-aggressive) cmd_optimize -l aggressive -- "${files[@]}" ;;
     info)           cmd_info -- "${files[@]}" ;;
-    *)              die "assistant: unknown action: $action" ;;
+    *)              die_usage "assistant: unknown action: $action" ;;
   esac
 }
 
@@ -928,7 +936,7 @@ cmd_install() {
     return 0
   fi
   if [ ! -f "$EGOMAT_ROOT/install.sh" ]; then
-    die "install: $EGOMAT_ROOT/install.sh is missing"
+    die_dependency "install: $EGOMAT_ROOT/install.sh is missing"
   fi
   exec bash "$EGOMAT_ROOT/install.sh" "$@"
 }
@@ -939,7 +947,7 @@ cmd_uninstall() {
     return 0
   fi
   if [ ! -f "$EGOMAT_ROOT/uninstall.sh" ]; then
-    die "uninstall: $EGOMAT_ROOT/uninstall.sh is missing"
+    die_dependency "uninstall: $EGOMAT_ROOT/uninstall.sh is missing"
   fi
   exec bash "$EGOMAT_ROOT/uninstall.sh" "$@"
 }

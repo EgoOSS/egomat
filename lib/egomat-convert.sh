@@ -528,37 +528,37 @@ cmd_convert() {
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list convert "$1" "$2"; shift 2 ;;
       --files-from=*|--files-from0=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list convert "${1%%=*}" "${1#*=}"; shift ;;
       -f|--format)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_FORMAT=$(norm_format "$2"); shift 2 ;;
       --format=*)
-        [ -n "${1#*=}" ] || die "option --format needs a value"
+        [ -n "${1#*=}" ] || die_usage "option --format needs a value"
         OPT_FORMAT=$(norm_format "${1#*=}"); shift ;;
       -q|--quality)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_QUALITY=$2; shift 2 ;;
       --quality=*)
-        [ -n "${1#*=}" ] || die "option --quality needs a value"
+        [ -n "${1#*=}" ] || die_usage "option --quality needs a value"
         OPT_QUALITY=${1#*=}; shift ;;
       -r|--resize|--size)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_RESIZE=$2; shift 2 ;;
       --resize=*|--size=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         OPT_RESIZE=${1#*=}; shift ;;
       -o|--outdir|--output-dir)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_OUTDIR=$2; shift 2 ;;
       --outdir=*|--output-dir=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         OPT_OUTDIR=${1#*=}; shift ;;
       -s|--suffix)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         OPT_SUFFIX=$2; shift 2 ;;
       --suffix=*)
         OPT_SUFFIX=${1#*=}; shift ;;
@@ -566,13 +566,13 @@ cmd_convert() {
       --verbose)       EGOMAT_LOG_LEVEL=verbose; shift ;;
       --overwrite)     OPT_CONFLICT=overwrite; shift ;;
       --on-conflict)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         OPT_CONFLICT=$(norm_conflict "$2") ||
-          die "convert: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "convert: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift 2 ;;
       --on-conflict=*)
         OPT_CONFLICT=$(norm_conflict "${1#*=}") ||
-          die "convert: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "convert: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift ;;
       --keep-metadata) OPT_KEEP_METADATA=1; shift ;;
       --delete-source) OPT_DELETE_SOURCE=1; shift ;;
@@ -583,30 +583,30 @@ cmd_convert() {
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
         ;;
-      -*) die "convert: unknown option: $1" ;;
+      -*) die_usage "convert: unknown option: $1" ;;
       *)  files+=("$1"); shift ;;
     esac
   done
 
-  [ -n "$OPT_FORMAT" ] || die "convert: --format is required (one of: $EGOMAT_TARGETS)"
+  [ -n "$OPT_FORMAT" ] || die_usage "convert: --format is required (one of: $EGOMAT_TARGETS)"
   format_supported "$OPT_FORMAT" ||
-    die "convert: unsupported format '$OPT_FORMAT' (supported: $EGOMAT_TARGETS)"
+    die_usage "convert: unsupported format '$OPT_FORMAT' (supported: $EGOMAT_TARGETS)"
   if [ "$OPT_CONFLICT" = ask ] && ! conflict_ask_available; then
-    die "convert: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
+    die_usage "convert: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
   fi
   if [ -n "$OPT_RESIZE" ]; then
-    check_geometry "$OPT_RESIZE" || die "convert: invalid size '$OPT_RESIZE'"
+    check_geometry "$OPT_RESIZE" || die_usage "convert: invalid size '$OPT_RESIZE'"
   fi
   if [ -n "$OPT_SUFFIX" ]; then
-    suffix_is_safe "$OPT_SUFFIX" || die "convert: --suffix must not contain '/'"
+    suffix_is_safe "$OPT_SUFFIX" || die_usage "convert: --suffix must not contain '/'"
   fi
   if [ -n "$OPT_QUALITY" ]; then
     case $OPT_QUALITY in
-      *[!0-9]*|'')  die "convert: quality must be a number between 1 and 100" ;;
-      ??????*)      die "convert: quality must be a number between 1 and 100" ;;
+      *[!0-9]*|'')  die_usage "convert: quality must be a number between 1 and 100" ;;
+      ??????*)      die_usage "convert: quality must be a number between 1 and 100" ;;
     esac
     if [ "$OPT_QUALITY" -lt 1 ] || [ "$OPT_QUALITY" -gt 100 ]; then
-      die "convert: quality must be between 1 and 100"
+      die_usage "convert: quality must be between 1 and 100"
     fi
     # canonical base-10: a leading-zero value (e.g. 08) must not be read as
     # octal by arithmetic expansion downstream
@@ -620,20 +620,23 @@ cmd_convert() {
         log_warn "quality has no effect on $OPT_FORMAT output"
       ;;
   esac
-  [ ${#files[@]} -gt 0 ] || die "convert: no input files"
+  [ ${#files[@]} -gt 0 ] || die_usage "convert: no input files"
   expand_inputs convert "${files[@]}"
   egomat_install_temp_traps
 
-  local f rc=0
+  local f rc=0 ok=0 failed=0
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
-    if ! convert_one "$f"; then
-      rc=1
+    if convert_one "$f"; then
+      ok=$((ok + 1))
+    else
+      failed=$((failed + 1))
       egomat_fail_fast_stop convert && break
     fi
   done
+  rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }
 
@@ -657,18 +660,18 @@ cmd_resize() {
       --recursive) OPT_RECURSIVE=1; shift ;;
       --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
       --files-from|--files-from0)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list resize "$1" "$2"; shift 2 ;;
       --files-from=*|--files-from0=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
       *) break ;;
     esac
   done
   local geo=${1-}
   [ $# -gt 0 ] && shift
-  [ -n "$geo" ] || die "resize: a size is required, e.g. 1920 or 1920x1080"
-  check_geometry "$geo" || die "resize: invalid size '$geo'"
+  [ -n "$geo" ] || die_usage "resize: a size is required, e.g. 1920 or 1920x1080"
+  check_geometry "$geo" || die_usage "resize: invalid size '$geo'"
   # Do not strip "--" before the option loop: once "--" is seen, all
   # remaining arguments (including leading-dash file names) are inputs.
 
@@ -676,39 +679,39 @@ cmd_resize() {
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list resize "$1" "$2"; shift 2 ;;
       --files-from=*|--files-from0=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
       -o|--outdir|--output-dir)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         outdir=$2; shift 2 ;;
       --outdir=*|--output-dir=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         outdir=${1#*=}; shift ;;
       -s|--suffix)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         suffix=$2; shift 2 ;;
       --suffix=*)
         suffix=${1#*=}; shift ;;
       -q|--quality)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         quality=$2; shift 2 ;;
       --quality=*)
-        [ -n "${1#*=}" ] || die "option --quality needs a value"
+        [ -n "${1#*=}" ] || die_usage "option --quality needs a value"
         quality=${1#*=}; shift ;;
       --quiet)     EGOMAT_LOG_LEVEL=quiet; shift ;;
       --verbose)   EGOMAT_LOG_LEVEL=verbose; shift ;;
       --overwrite) conflict=overwrite; shift ;;
       --on-conflict)
-        [ $# -ge 2 ] || die "option $1 needs a value"
+        [ $# -ge 2 ] || die_usage "option $1 needs a value"
         conflict=$(norm_conflict "$2") ||
-          die "resize: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "resize: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift 2 ;;
       --on-conflict=*)
         conflict=$(norm_conflict "${1#*=}") ||
-          die "resize: --on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "resize: --on-conflict must be one of: rename, skip, overwrite, ask"
         shift ;;
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
@@ -717,25 +720,25 @@ cmd_resize() {
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
         ;;
-      -*) die "resize: unknown option: $1" ;;
+      -*) die_usage "resize: unknown option: $1" ;;
       *)  files+=("$1"); shift ;;
     esac
   done
-  [ ${#files[@]} -gt 0 ] || die "resize: no input files"
+  [ ${#files[@]} -gt 0 ] || die_usage "resize: no input files"
   [ -z "$suffix" ] || suffix_is_safe "$suffix" ||
-    die "resize: --suffix must not contain '/'"
+    die_usage "resize: --suffix must not contain '/'"
   if [ -n "$quality" ]; then
     case $quality in
-      *[!0-9]*|'')  die "resize: quality must be a number between 1 and 100" ;;
-      ??????*)      die "resize: quality must be a number between 1 and 100" ;;
+      *[!0-9]*|'')  die_usage "resize: quality must be a number between 1 and 100" ;;
+      ??????*)      die_usage "resize: quality must be a number between 1 and 100" ;;
     esac
     if [ "$quality" -lt 1 ] || [ "$quality" -gt 100 ]; then
-      die "resize: quality must be between 1 and 100"
+      die_usage "resize: quality must be between 1 and 100"
     fi
     quality=$((10#$quality))   # canonical base-10, no octal surprises
   fi
   if [ "$conflict" = ask ] && ! conflict_ask_available; then
-    die "resize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
+    die_usage "resize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"
   fi
   expand_inputs resize "${files[@]}"
   egomat_install_temp_traps
@@ -749,7 +752,7 @@ cmd_resize() {
   OPT_DELETE_SOURCE=0
   OPT_KIND=resize
 
-  local f rc=0 lossless_q=0
+  local f rc=0 ok=0 failed=0 lossless_q=0
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
@@ -758,7 +761,7 @@ cmd_resize() {
     if [ -z "$OPT_FORMAT" ]; then
       log_error "cannot tell the format of $f"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
-      rc=1
+      failed=$((failed + 1))
       egomat_fail_fast_stop resize && break
       continue
     fi
@@ -768,7 +771,7 @@ cmd_resize() {
     if ! is_image_name "$f"; then
       log_error "cannot resize '$f': not a recognized image name"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
-      rc=1
+      failed=$((failed + 1))
       egomat_fail_fast_stop resize && break
       continue
     fi
@@ -777,14 +780,17 @@ cmd_resize() {
         [ -n "$quality" ] && lossless_q=1
         ;;
     esac
-    if ! convert_one "$f"; then
-      rc=1
+    if convert_one "$f"; then
+      ok=$((ok + 1))
+    else
+      failed=$((failed + 1))
       egomat_fail_fast_stop resize && break
     fi
   done
   if [ "$lossless_q" -eq 1 ]; then
     log_warn "quality has no effect on png/gif/bmp/tiff/ico files in this batch"
   fi
+  rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }
 
@@ -801,10 +807,10 @@ cmd_info() {
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
-        [ $# -ge 2 ] && [ -n "$2" ] || die "option $1 needs a value"
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list info "$1" "$2"; shift 2 ;;
       --files-from=*|--files-from0=*)
-        [ -n "${1#*=}" ] || die "option ${1%%=*} needs a value"
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list info "${1%%=*}" "${1#*=}"; shift ;;
       --recursive)
         OPT_RECURSIVE=1; shift ;;
@@ -816,11 +822,11 @@ cmd_info() {
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
         ;;
-      -*) die "info: unknown option: $1" ;;
+      -*) die_usage "info: unknown option: $1" ;;
       *) files+=("$1"); shift ;;
     esac
   done
-  [ ${#files[@]} -gt 0 ] || die "info: no input files"
+  [ ${#files[@]} -gt 0 ] || die_usage "info: no input files"
   expand_inputs info "${files[@]}"
   # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
