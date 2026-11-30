@@ -33,7 +33,7 @@ root, it additionally refuses to write through any directory that other
 accounts can modify or that is not root-owned (shared sticky directories
 such as `/tmp` are tolerated). A `--system` install therefore cannot be
 redirected by an unprivileged account, and a root-run install will not
-leave root-owned files in a user-owned tree — run the installer without
+leave root-owned files in a user-owned tree. Run the installer without
 `sudo` for a user install.
 
 ## User install

@@ -71,14 +71,14 @@ When the output name already exists, `--on-conflict POLICY` decides what
 happens: `rename` (the default) writes a unique numbered name
 (`photo-1.webp`, ...), `skip` writes nothing and reports the file as
 skipped, `overwrite` replaces the existing output (never the source), and
-`ask` prompts for each file. `ask` is reserved for interactive sessions —
-a terminal or desktop dialogs — and is refused otherwise.
+`ask` prompts for each file. `ask` is reserved for interactive sessions
+(a terminal or desktop dialogs) and is refused otherwise.
 `--overwrite` is shorthand for `--on-conflict overwrite`.
 `--delete-source` removes the source after a successful conversion.
 
 `--dry-run` shows the plan instead of writing: one line per input with the
 source, the planned output name (including any rename or overwrite decision),
-the operation, and what would be created. Nothing is written — no outputs,
+the operation, and what would be created. Nothing is written: no outputs,
 backups, or temporary files. `resize` and `optimize` accept `--dry-run` as
 well.
 
@@ -132,7 +132,7 @@ egomat convert -f webp --files-from list.txt
 find photos/ -name '*.jpg' -print0 | egomat convert -f avif --files-from0 -
 ```
 
-Paths are used exactly as listed — no globbing or word splitting — in list
+Paths are used exactly as listed, with no globbing or word splitting, in list
 order, and blank lines are ignored. Entries are treated exactly like
 command-line arguments: each may be a file, or a directory for
 `--recursive`, and a missing entry is reported as a failure when its turn
@@ -175,7 +175,7 @@ are never failures, so a run that only skipped things still exits 0.
 
 Resize writes a new file in the source format, with `-resized` added to the
 name by default. `--outdir`, `--suffix`, and `--on-conflict` control the
-output; `--quality` sets the re-encode quality (1–100) for lossy formats
+output; `--quality` sets the re-encode quality (1-100) for lossy formats
 such as JPEG, WebP, and AVIF, and is reported as ineffective for lossless
 ones (PNG, GIF, BMP, TIFF, ICO); `--dry-run` previews the planned output
 name and geometry without

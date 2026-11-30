@@ -15,8 +15,8 @@ are counted as `already optimal` for in-place optimization or
 summary. When an output copy's name
 already exists, `--on-conflict` applies as it does for `convert` (rename by
 default). `--dry-run` previews the
-plan — target name, level, whether the source would be replaced only if
-smaller, and any backup name — and performs none of it.
+plan (target name, level, whether the source would be replaced only if
+smaller, and any backup name) and performs none of it.
 
 `--backup` saves the original as `FILE.egomat-orig` before writing a result.
 If the backup cannot be created, Egomat stops and does not replace the source
@@ -50,7 +50,7 @@ The actual operation depends on the installed tools:
 
 | Format | Light | Balanced | Aggressive |
 | --- | --- | --- | --- |
-| PNG | Lossless recompression if a PNG optimizer is installed | `pngquant` quality 70–95, if installed, then lossless recompression if available | `pngquant` quality 50–80, if installed, then lossless recompression if available |
+| PNG | Lossless recompression if a PNG optimizer is installed | `pngquant` quality 70-95, if installed, then lossless recompression if available | `pngquant` quality 50-80, if installed, then lossless recompression if available |
 | JPEG | Metadata stripping and progressive encoding; pixel data is preserved | `jpegoptim` quality 85; if only `jpegtran` is installed, the pass is lossless | `jpegoptim` quality 72; if only `jpegtran` is installed, the pass is lossless |
 | WebP | Strip metadata with `webpmux` | Re-encode at quality 82 using `dwebp` and `cwebp` | Re-encode at quality 68 using `dwebp` and `cwebp` |
 | GIF | `gifsicle -O3`, lossless | `gifsicle -O3`, lossless | `gifsicle -O3 --lossy=80` |

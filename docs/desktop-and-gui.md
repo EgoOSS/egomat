@@ -18,11 +18,11 @@ The Egomat submenu and assistant provide these actions:
 
 The installer can add actions for:
 
-- **Dolphin / KDE** — service menu under the Egomat submenu.
-- **Nautilus** — scripts under `Egomat` in *Scripts*.
-- **Nemo** — actions in the context menu.
-- **Thunar** — entries under *Send To*.
-- **Caja** — scripts under `Egomat`.
+- **Dolphin / KDE**: service menu under the Egomat submenu.
+- **Nautilus**: scripts under `Egomat` in *Scripts*.
+- **Nemo**: actions in the context menu.
+- **Thunar**: entries under *Send To*.
+- **Caja**: scripts under `Egomat`.
 
 The locations follow `XDG_DATA_HOME` and `XDG_CONFIG_HOME` where applicable.
 Every action invokes the same `egomat` command.
