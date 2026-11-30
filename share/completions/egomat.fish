@@ -18,7 +18,7 @@ function __egomat_positionals
         end
         if test $seen -eq 0
             switch $t
-                case convert optimize resize info formats assistant gui menu install uninstall version help completion
+                case convert optimize resize info formats doctor assistant gui menu install uninstall version help completion
                     set seen 1
             end
             continue
@@ -55,6 +55,7 @@ complete -c egomat -n __fish_use_subcommand -a optimize -d 'shrink images in pla
 complete -c egomat -n __fish_use_subcommand -a resize -d 'resize images into new files'
 complete -c egomat -n __fish_use_subcommand -a info -d 'show image information'
 complete -c egomat -n __fish_use_subcommand -a formats -d 'list installed image tools and target formats'
+complete -c egomat -n __fish_use_subcommand -a doctor -d 'check this machine and suggest fixes'
 complete -c egomat -n __fish_use_subcommand -a assistant -d 'interactive wizard for file-manager use'
 complete -c egomat -n __fish_use_subcommand -a menu -d 'entry point used by the desktop actions'
 complete -c egomat -n __fish_use_subcommand -a install -d 'install the command and desktop actions'
@@ -98,7 +99,7 @@ complete -c egomat -n '__fish_seen_subcommand_from install' -l no-gui -d 'do not
 complete -c egomat -n '__fish_seen_subcommand_from install uninstall' -s n -l dry-run -d 'print what would be done, change nothing'
 
 # Positional words.
-complete -c egomat -n '__fish_seen_subcommand_from help; and test (__egomat_positionals | count) -eq 0' -a 'convert optimize resize info formats assistant menu install uninstall version help completion' -d 'command'
+complete -c egomat -n '__fish_seen_subcommand_from help; and test (__egomat_positionals | count) -eq 0' -a 'convert optimize resize info formats doctor assistant menu install uninstall version help completion' -d 'command'
 complete -c egomat -n '__fish_seen_subcommand_from completion; and test (__egomat_positionals | count) -eq 0' -a 'bash zsh fish' -d 'shell'
 complete -c egomat -n '__fish_seen_subcommand_from menu; and test (__egomat_positionals | count) -eq 0' -a 'convert optimize resize info' -d 'action'
 complete -c egomat -n '__fish_seen_subcommand_from menu; and test (__egomat_positionals | count) -eq 1; and __egomat_positionals | string match -q convert' -a 'png jpg jpeg webp avif gif bmp tiff tif ico pdf custom'

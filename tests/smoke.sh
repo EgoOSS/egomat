@@ -83,6 +83,7 @@ check "help optimize" "$EGOMAT" help optimize
 check "help resize" "$EGOMAT" help resize
 check "help info" "$EGOMAT" help info
 check "help formats" "$EGOMAT" help formats
+check "help doctor" "$EGOMAT" help doctor
 check "help assistant" "$EGOMAT" help assistant
 check "help menu" "$EGOMAT" help menu
 check "help install" "$EGOMAT" help install
@@ -96,6 +97,8 @@ check "optimize -h" "$EGOMAT" optimize -h
 check "resize --help" "$EGOMAT" resize --help
 check "info --help" "$EGOMAT" info --help
 check "formats --help" "$EGOMAT" formats --help
+check "doctor --help" "$EGOMAT" doctor --help
+check "doctor -h" "$EGOMAT" doctor -h
 check "assistant --help" "$EGOMAT" assistant --help
 check "menu --help" "$EGOMAT" menu --help
 check "install --help" "$EGOMAT" install --help
@@ -147,6 +150,11 @@ check "bash completion suggests levels" bash -c "
   COMP_WORDS=(egomat optimize -l ag); COMP_CWORD=3
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *aggressive* ]]"
+check "bash completion suggests doctor" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat doc); COMP_CWORD=1
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *doctor* ]]"
 if command -v zsh >/dev/null 2>&1; then
   check "zsh completion script is valid zsh" bash -c \
     "'$EGOMAT' completion zsh >'$TMP/_egomat' && zsh -n '$TMP/_egomat'"
@@ -1314,13 +1322,46 @@ check "usage docs document the exit codes" bash -c \
 # the batch before it starts and report the missing dependency as exit 4.
 DEPSBIN="$TMP/depsbin"
 mkdir -p -- "$DEPSBIN"
-for tool in bash sh date dirname readlink tr sed awk mktemp rm mkdir mv cp \
-            cat chmod cmp sort find grep head tail stat wc uname sleep touch; do
+for tool in bash sh basename date dirname readlink tr sed awk mktemp rm mkdir \
+            mv cp cat chmod cmp sort find grep head tail stat wc uname sleep touch; do
   _p=$(command -v "$tool" 2>/dev/null) && ln -s -- "$_p" "$DEPSBIN/$tool"
 done
 unset _p
 check "exit 4 when no image optimizer is installed" bash -c \
   "PATH='$DEPSBIN' '$EGOMAT' optimize '$ec/good.png' >/dev/null 2>&1; [ \$? -eq 4 ]"
+
+# --- doctor ----------------------------------------------------------------
+# With egomat's required utilities on PATH but no image tools, doctor must
+# report the missing reader, suggest a fix, and exit 4.
+check "doctor runs and exits 0 on this machine" "$EGOMAT" doctor
+check "doctor reports required utilities" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Required utilities:'"
+check "doctor reports image readers" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Image readers:'"
+check "doctor reports conversion backends" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Conversion backends:'"
+check "doctor reports optimization backends" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Optimization backends:'"
+check "doctor reports desktop dialogs" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Desktop dialogs:'"
+check "doctor reports file-manager actions" bash -c \
+  "'$EGOMAT' doctor | grep -q 'File-manager actions:'"
+check "doctor reports install paths" bash -c \
+  "'$EGOMAT' doctor | grep -q 'Install paths:'"
+check "doctor reports the running copy" bash -c \
+  "'$EGOMAT' doctor | grep -q 'library:'"
+check "doctor rejects unexpected arguments" bash -c \
+  "! '$EGOMAT' doctor nonsense >/dev/null 2>&1"
+check "doctor rejects unknown options" bash -c \
+  "! '$EGOMAT' doctor --nonsense >/dev/null 2>&1"
+check "doctor help topic works" bash -c \
+  "'$EGOMAT' help doctor | grep -q 'Examples:'"
+check "doctor exits 4 when required tools are missing" bash -c \
+  "PATH='$DEPSBIN' '$EGOMAT' doctor >/dev/null 2>&1; [ \$? -eq 4 ]"
+check "doctor names the missing reader" bash -c \
+  "PATH='$DEPSBIN' '$EGOMAT' doctor | grep -q 'no image reader'"
+check "doctor suggests a next action for problems" bash -c \
+  "PATH='$DEPSBIN' '$EGOMAT' doctor | grep -q 'next:'"
 
 # Interruption: a converter that hangs lets us signal the whole batch. A
 # background job of a shell without job control inherits SIGINT as ignored

@@ -120,6 +120,7 @@ case $cmd in
   resize)      cmd_resize "$@" ;;
   info)        cmd_info "$@" ;;
   formats|format) cmd_formats "$@" ;;
+  doctor)        cmd_doctor "$@" ;;
   assistant|gui)  cmd_assistant "$@" ;;
   menu)        cmd_menu "$@" ;;
   install)     cmd_install "$@" ;;

@@ -19,3 +19,5 @@ Go 1.23+ to build and the [Fyne](https://fyne.io) toolkit, which is fetched by
 
 The `assistant` command needs `kdialog` or `zenity`. The `formats` report is a
 tool inventory, not a probe of every codec and source/target combination.
+`egomat doctor` checks what is present and suggests what to install for every
+problem it finds.

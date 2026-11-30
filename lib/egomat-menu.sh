@@ -13,6 +13,7 @@ Usage:
   $EGOMAT_NAME resize GEOMETRY [options] FILE...
   $EGOMAT_NAME info FILE...
   $EGOMAT_NAME formats
+  $EGOMAT_NAME doctor
   $EGOMAT_NAME assistant [FILE...]
   $EGOMAT_NAME menu ACTION [PARAM] FILE...
   $EGOMAT_NAME install [options]
@@ -128,11 +129,13 @@ Examples:
   $EGOMAT_NAME resize 1600 -q 85 -- photo.jpg
   $EGOMAT_NAME info -- shot.png
   $EGOMAT_NAME info --recursive photos/
+  $EGOMAT_NAME doctor
 
 Conversion needs ImageMagick, ffmpeg, cwebp/avifenc or img2pdf.
 Optimization needs any of oxipng, optipng, pngquant, jpegoptim, gifsicle,
 svgo, cwebp/webpmux or ImageMagick. Run "$EGOMAT_NAME formats" to see what
-this machine has.
+this machine has, or "$EGOMAT_NAME doctor" to check the machine and get a
+suggested fix for each problem.
 EOF
 }
 
@@ -484,6 +487,36 @@ Examples:
 EOF
 }
 
+usage_doctor() {
+  cat <<EOF
+$EGOMAT_NAME doctor — check this machine and suggest fixes.
+
+Usage:
+  $EGOMAT_NAME doctor
+
+Options:
+  -h, --help           show this help and exit
+
+Behaviour:
+  Checks everything Egomat needs: Bash and the core utilities, image
+  readers, conversion and optimisation backends, the desktop dialog
+  tools, the file-manager actions and shell completions, and the install
+  paths of the running copy. Every problem is printed with a "next:"
+  line suggesting what to do about it. Like "formats", this is a
+  presence check, not a codec probe: an installed tool does not
+  guarantee that every format works. The report goes to standard
+  output. The exit status is 0 when everything required is present
+  (optional pieces may be missing; they are suggestions) and 4 when a
+  required component is missing, so scripts can use doctor as a health
+  check. An unexpected argument exits 2.
+
+Examples:
+  $EGOMAT_NAME doctor
+  $EGOMAT_NAME doctor | less
+  $EGOMAT_NAME help doctor
+EOF
+}
+
 usage_assistant() {
   cat <<EOF
 $EGOMAT_NAME assistant — interactive wizard for file-manager use.
@@ -655,7 +688,7 @@ Usage:
   $EGOMAT_NAME COMMAND -h
 
 COMMAND is one of:
-  convert  optimize  resize  info  formats  assistant  menu
+  convert  optimize  resize  info  formats  doctor  assistant  menu
   install  uninstall  completion  version  help
 
 With no COMMAND, the general help is shown. With a COMMAND, that
@@ -679,6 +712,7 @@ show_usage_for() {
     resize) usage_resize ;;
     info) usage_info ;;
     formats|format) usage_formats ;;
+    doctor) usage_doctor ;;
     assistant|gui) usage_assistant ;;
     menu) usage_menu ;;
     install) usage_install ;;
@@ -952,6 +986,269 @@ _fmt_row() {
   local tool=$1 note=$2 mark=no
   if have "$tool"; then mark=yes; fi
   printf '  %-14s %-3s %s\n' "$tool" "$mark" "$note"
+}
+
+# ---------------------------------------------------------------------------
+# doctor — check that this machine can run Egomat, with a suggested next
+# action for every problem. "ok" means checked and fine, "warn" a missing
+# optional piece (the run exits 0), and "FAIL" a missing required component
+# (the run exits 4). Like "formats", this is a presence check, not a codec
+# probe.
+# ---------------------------------------------------------------------------
+_EGOMAT_DOC_FAILURES=0
+_EGOMAT_DOC_WARNINGS=0
+
+# Print one check line: status, description, and an optional suggested next
+# action. Problem lines are counted toward the closing summary and the exit
+# status.
+_doc_line() {
+  printf '  %-5s %s\n' "$1" "$(sanitize_display "$2")"
+  case $1 in
+    FAIL) _EGOMAT_DOC_FAILURES=$((_EGOMAT_DOC_FAILURES + 1)) ;;
+    warn) _EGOMAT_DOC_WARNINGS=$((_EGOMAT_DOC_WARNINGS + 1)) ;;
+  esac
+  if [ -n "${3-}" ]; then
+    printf '        next: %s\n' "$3"
+  fi
+}
+
+# Mark the file-manager integration group that an installed path belongs to.
+# The ig_* flags are locals of cmd_doctor (bash dynamic scoping, like the
+# OPT_* variables).
+_doc_ig_mark() {
+  case $1 in
+    */kio/servicemenus/*)                 ig_kde=1 ;;
+    */applications/egomat*.desktop)       ig_app=1 ;;
+    */nautilus/scripts/*)                 ig_nautilus=1 ;;
+    */nemo/actions/*)                     ig_nemo=1 ;;
+    */Thunar/sendto/*)                    ig_thunar=1 ;;
+    */caja/scripts/*)                     ig_caja=1 ;;
+    */bash-completion/completions/egomat) ig_completions=1 ;;
+    */zsh/site-functions/_egomat)         ig_completions=1 ;;
+    */fish/vendor_completions.d/*)        ig_completions=1 ;;
+  esac
+}
+
+# File an integration group as present ("$1" is 1) or missing ("$1" is 0)
+# under the caller's _EGOMAT_DOC_IG_HAVE/_EGOMAT_DOC_IG_MISS lists.
+_doc_ig_list() {
+  if [ "$1" -eq 1 ]; then
+    _EGOMAT_DOC_IG_HAVE="${_EGOMAT_DOC_IG_HAVE:+$_EGOMAT_DOC_IG_HAVE, }$2"
+  else
+    _EGOMAT_DOC_IG_MISS="${_EGOMAT_DOC_IG_MISS:+$_EGOMAT_DOC_IG_MISS, }$2"
+  fi
+}
+
+cmd_doctor() {
+  if args_have_help_flag "$@"; then
+    usage_doctor
+    return 0
+  fi
+  if [ $# -gt 0 ]; then
+    die_usage "doctor: no arguments expected"
+  fi
+  _EGOMAT_DOC_FAILURES=0
+  _EGOMAT_DOC_WARNINGS=0
+
+  printf '%s %s doctor report\n\n' "$EGOMAT_NAME" "$EGOMAT_VERSION"
+
+  # --- Required utilities --------------------------------------------------
+  printf 'Required utilities:\n'
+  if [ "${BASH_VERSINFO[0]}" -gt 4 ] ||
+     { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; then
+    _doc_line ok "bash $BASH_VERSION"
+  else
+    _doc_line FAIL "bash $BASH_VERSION (need 4.2 or newer)" \
+      "install Bash 4.2 or newer; Egomat is a Bash program"
+  fi
+  local util missing="" n_utils=0
+  for util in awk basename cat chmod cp date dirname find mkdir mktemp \
+              mv readlink rm sed sort stat tr wc; do
+    n_utils=$((n_utils + 1))
+    have "$util" || missing="$missing $util"
+  done
+  if [ -z "$missing" ]; then
+    _doc_line ok "core utilities ($n_utils commands)"
+  else
+    _doc_line FAIL "missing core utilities:$missing" \
+      "install GNU coreutils, findutils, sed, and awk"
+  fi
+
+  # --- Image readers -------------------------------------------------------
+  printf '\nImage readers:\n'
+  local magick="" reader=0
+  magick=$(detect_magick 2>/dev/null) || magick=""
+  if [ -n "$magick" ]; then
+    reader=1
+    case $magick in
+      magick) _doc_line ok "ImageMagick 7 (magick)" ;;
+      *)      _doc_line ok "ImageMagick 6 (convert)" ;;
+    esac
+  fi
+  if have ffprobe; then
+    reader=1
+    _doc_line ok "ffprobe (FFmpeg)"
+  fi
+  if [ "$reader" -eq 0 ]; then
+    _doc_line FAIL "no image reader (ImageMagick or FFmpeg)" \
+      "install ImageMagick 7 ('magick') so egomat can read images"
+  fi
+
+  # --- Conversion backends -------------------------------------------------
+  printf '\nConversion backends:\n'
+  local enc="" svg=""
+  [ -n "$magick" ] && enc="$magick"
+  have ffmpeg && enc="${enc:+$enc, }ffmpeg"
+  have cwebp && enc="${enc:+$enc, }cwebp"
+  have avifenc && enc="${enc:+$enc, }avifenc"
+  have img2pdf && enc="${enc:+$enc, }img2pdf"
+  if [ -n "$enc" ]; then
+    _doc_line ok "$enc"
+  else
+    _doc_line warn "no conversion backend" \
+      "install ImageMagick or FFmpeg so convert and resize can run"
+  fi
+  have rsvg-convert && svg="rsvg-convert"
+  have inkscape && svg="${svg:+$svg, }inkscape"
+  have resvg && svg="${svg:+$svg, }resvg"
+  if [ -n "$svg" ]; then
+    _doc_line ok "SVG renderer: $svg"
+  elif [ -n "$magick" ]; then
+    _doc_line warn "no dedicated SVG renderer; ImageMagick's rasteriser is used for SVG input" \
+      "install librsvg (rsvg-convert) for better SVG conversion"
+  else
+    _doc_line warn "no SVG renderer and no ImageMagick fallback" \
+      "install rsvg-convert or ImageMagick to read SVG input"
+  fi
+
+  # --- Optimization backends -----------------------------------------------
+  printf '\nOptimization backends:\n'
+  local opt=""
+  for util in oxipng optipng zopflipng pngquant jpegoptim jpegtran \
+              gifsicle svgo cwebp webpmux; do
+    have "$util" && opt="${opt:+$opt, }$util"
+  done
+  if [ -n "$magick" ]; then
+    opt="${opt:+$opt, }$magick (generic fallback)"
+  fi
+  if [ -n "$opt" ]; then
+    _doc_line ok "$opt"
+  else
+    _doc_line warn "no optimizer; 'egomat optimize' cannot run" \
+      "install one of oxipng, optipng, pngquant, jpegoptim, gifsicle, svgo"
+  fi
+
+  # --- Desktop dialogs -----------------------------------------------------
+  printf '\nDesktop dialogs:\n'
+  local dlg=""
+  have kdialog && dlg="kdialog"
+  have zenity && dlg="${dlg:+$dlg, }zenity"
+  if [ -n "$dlg" ]; then
+    _doc_line ok "$dlg"
+  else
+    _doc_line warn "no dialog program; 'egomat assistant' and --on-conflict ask are unavailable" \
+      "install kdialog (KDE) or zenity (GTK); the command line works without them"
+  fi
+  if have notify-send; then
+    _doc_line ok "notify-send (desktop notifications)"
+  else
+    _doc_line warn "no desktop notifications" \
+      "install notify-send (libnotify) for completion notifications"
+  fi
+
+  # --- File-manager actions and install paths -------------------------------
+  # The install manifest of the running copy and the standard user
+  # locations both say what is installed; a recorded path only counts
+  # when it still exists.
+  local manifest=$EGOMAT_ROOT/.egomat-manifest
+  local ig_kde=0 ig_app=0 ig_nautilus=0 ig_nemo=0 ig_thunar=0 ig_caja=0
+  local ig_completions=0
+  local m_total=0 m_missing=0 first_missing="" kind path data conf
+  if [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+    while IFS= read -r -d '' kind && IFS= read -r -d '' path; do
+      m_total=$((m_total + 1))
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        _doc_ig_mark "$path"
+      else
+        m_missing=$((m_missing + 1))
+        [ -n "$first_missing" ] || first_missing=$path
+      fi
+    done < "$manifest"
+  fi
+  data=${XDG_DATA_HOME:-${HOME:-}/.local/share}
+  conf=${XDG_CONFIG_HOME:-${HOME:-}/.config}
+  [ -e "$data/kio/servicemenus/egomat.desktop" ] && ig_kde=1
+  [ -e "$data/applications/egomat.desktop" ] && ig_app=1
+  [ -d "$data/nautilus/scripts/Egomat" ] && ig_nautilus=1
+  [ -e "$data/nemo/actions/egomat-menu.nemo_action" ] && ig_nemo=1
+  [ -e "$data/Thunar/sendto/egomat-menu.desktop" ] && ig_thunar=1
+  [ -d "$conf/caja/scripts/Egomat" ] && ig_caja=1
+  { [ -e "$data/bash-completion/completions/egomat" ] ||
+    [ -e "$data/zsh/site-functions/_egomat" ] ||
+    [ -e "$data/fish/vendor_completions.d/egomat.fish" ]; } && ig_completions=1
+
+  printf '\nFile-manager actions:\n'
+  _EGOMAT_DOC_IG_HAVE=""
+  _EGOMAT_DOC_IG_MISS=""
+  _doc_ig_list "$ig_kde" "KDE service menu"
+  _doc_ig_list "$ig_app" "application entry"
+  _doc_ig_list "$ig_nautilus" "Nautilus scripts"
+  _doc_ig_list "$ig_nemo" "Nemo actions"
+  _doc_ig_list "$ig_thunar" "Thunar send-to"
+  _doc_ig_list "$ig_caja" "Caja scripts"
+  _doc_ig_list "$ig_completions" "shell completions"
+  if [ -n "$_EGOMAT_DOC_IG_HAVE" ]; then
+    _doc_line ok "$_EGOMAT_DOC_IG_HAVE"
+  fi
+  if [ -n "$_EGOMAT_DOC_IG_MISS" ]; then
+    _doc_line warn "not installed: $_EGOMAT_DOC_IG_MISS" \
+      "run 'egomat install' to add them (--no-kde, --no-freedesktop, --no-app, and --no-completions skip parts)"
+  fi
+
+  printf '\nInstall paths:\n'
+  _doc_line ok "library: $EGOMAT_ROOT"
+  if [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+    if [ "$m_missing" -eq 0 ]; then
+      _doc_line ok "install manifest: $m_total recorded path(s), all present"
+    else
+      _doc_line warn "$m_missing of $m_total recorded install path(s) are missing (e.g. ${first_missing##*/})" \
+        "run 'egomat install' again to repair the installation"
+    fi
+  else
+    _doc_line ok "no install manifest (running from a source tree)"
+  fi
+  local onpath="" resolved="" self=""
+  onpath=$(command -v egomat 2>/dev/null) || onpath=""
+  case $onpath in
+    */*) ;;
+    *) onpath="" ;;   # an alias or function, not a file on PATH
+  esac
+  if [ -n "$onpath" ]; then
+    _doc_line ok "egomat on PATH: $onpath"
+    capture_path_to resolved readlink -f -- "$onpath" 2>/dev/null || resolved=$onpath
+    capture_path_to self readlink -f -- "$EGOMAT_BIN/egomat" 2>/dev/null || self=$EGOMAT_BIN/egomat
+    if [ "$resolved" != "$self" ]; then
+      _doc_line warn "this run and the 'egomat' on PATH are different copies" \
+        "run 'egomat install' from this tree if this is the copy you want on PATH"
+    fi
+  else
+    _doc_line warn "egomat is not on PATH" \
+      "run 'egomat install', or add $EGOMAT_BIN to PATH"
+  fi
+
+  printf '\n'
+  if [ "$_EGOMAT_DOC_FAILURES" -gt 0 ]; then
+    printf '%d required and %d optional piece(s) missing; see the next: lines above.\n' \
+      "$_EGOMAT_DOC_FAILURES" "$_EGOMAT_DOC_WARNINGS"
+    return "$EGOMAT_EXIT_DEPENDENCY"
+  fi
+  if [ "$_EGOMAT_DOC_WARNINGS" -gt 0 ]; then
+    printf 'Nothing required is missing; %d suggestion(s) above.\n' \
+      "$_EGOMAT_DOC_WARNINGS"
+    return 0
+  fi
+  printf 'Everything checks out.\n'
+  return 0
 }
 
 cmd_install() {

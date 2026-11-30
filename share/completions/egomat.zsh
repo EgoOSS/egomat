@@ -19,6 +19,7 @@ _egomat() {
     'resize:resize images into new files'
     'info:show image information'
     'formats:list installed image tools and target formats'
+    'doctor:check this machine and suggest fixes'
     'assistant:interactive wizard for file-manager use'
     'menu:entry point used by the desktop actions'
     'install:install the command and desktop actions'
@@ -129,7 +130,7 @@ _egomat() {
       # The first positional word is the geometry; files follow it.
       (( ${#pos} )) && _files
       ;;
-    formats|version|install|uninstall) ;;
+    formats|doctor|version|install|uninstall) ;;
     *)
       _files
       ;;

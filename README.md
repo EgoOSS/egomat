@@ -59,6 +59,7 @@ egomat optimize -l balanced --backup -- photo.jpg
 egomat resize 1600 -- photo.jpg
 egomat info -- shot.png
 egomat formats                # see which backends you have
+egomat doctor                 # check the setup, with suggested fixes
 ```
 
 For a system install, the GUI build, updating, and uninstalling, see

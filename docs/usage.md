@@ -15,6 +15,7 @@ egomat resize 1600 -q 85 -- photo.jpg
 egomat info -- shot.png
 egomat info --recursive photos/
 egomat formats
+egomat doctor
 egomat assistant
 ```
 
@@ -22,6 +23,9 @@ Use `--` before file names that begin with `-`. Run `egomat help` for the full
 command synopsis and option list, `egomat help COMMAND` (for example
 `egomat help convert` or `egomat help optimize`) or `egomat COMMAND --help`
 (for example `egomat convert --help`) for a command's options and examples.
+`egomat doctor` checks the machine itself — required utilities, readers,
+backends, dialogs, file-manager actions, and install paths — and prints a
+suggested next step for every problem it finds.
 
 Batches of more than one file prefix each per-file message with its position
 (`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
