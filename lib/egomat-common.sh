@@ -47,22 +47,26 @@ egomat_log_tag() {
 
 log_info() {
   [ "$EGOMAT_LOG_LEVEL" = quiet ] && return 0
+  egomat_progress_clear
   egomat_log_tag
   printf 'egomat: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_verbose() {
   [ "$EGOMAT_LOG_LEVEL" = verbose ] || return 0
+  egomat_progress_clear
   egomat_log_tag
   printf 'egomat: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_warn() {
+  egomat_progress_clear
   egomat_log_tag
   printf 'egomat: warning: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
 
 log_error() {
+  egomat_progress_clear
   egomat_log_tag
   printf 'egomat: error: %s%s\n' "$_EGOMAT_TAG" "$(sanitize_display "$*")" >&2
 }
@@ -143,6 +147,63 @@ egomat_fail_fast_stop() {
     log_error "${1:-batch}: stopping after the first failure (--fail-fast); $remaining input(s) not processed"
   fi
   return 0
+}
+
+# ---------------------------------------------------------------------------
+# TTY progress line. While a batch of more than one file runs, one concise
+# line on standard error shows the file being worked on ("[3/12] photo.jpg"),
+# rewritten in place. The line is drawn only when standard error is a
+# terminal and --quiet is not in effect, so redirected output keeps its
+# plain form; --no-progress (EGOMAT_PROGRESS=off) turns it off explicitly
+# and EGOMAT_PROGRESS=on forces it on. Everything else printed during the
+# batch — log lines, conflict prompts, dry-run plans, the closing summary —
+# erases the line first, so output never interleaves with it.
+# ---------------------------------------------------------------------------
+EGOMAT_PROGRESS=${EGOMAT_PROGRESS:-auto}
+
+_EGOMAT_PROGRESS_ON=0
+_EGOMAT_PROGRESS_DRAWN=0
+
+# Decide once per batch whether the progress line is drawn. Call after
+# EGOMAT_BATCH_TOTAL is set: one file is not a batch and draws nothing.
+egomat_progress_begin() {
+  _EGOMAT_PROGRESS_ON=0
+  _EGOMAT_PROGRESS_DRAWN=0
+  [ "$EGOMAT_PROGRESS" = off ] && return 0
+  [ "$EGOMAT_LOG_LEVEL" = quiet ] && return 0
+  [ "$EGOMAT_BATCH_TOTAL" -gt 1 ] || return 0
+  if [ "$EGOMAT_PROGRESS" = on ] || [ -t 2 ]; then
+    _EGOMAT_PROGRESS_ON=1
+  fi
+}
+
+# Draw "[i/N] name" for the file about to be processed. The name is
+# sanitized and kept short so a hostile or very long name cannot wrap the
+# line and leave fragments behind on the next redraw.
+egomat_progress_step() {
+  [ "$_EGOMAT_PROGRESS_ON" -eq 1 ] || return 0
+  local name
+  name=$(sanitize_display "${1##*/}")
+  if [ "${#name}" -gt 60 ]; then
+    name=${name:0:57}...
+  fi
+  printf '\r[%d/%d] %s\033[K' \
+    "$EGOMAT_BATCH_INDEX" "$EGOMAT_BATCH_TOTAL" "$name" >&2
+  _EGOMAT_PROGRESS_DRAWN=1
+}
+
+# Erase the drawn line so the next message gets a clean one. Safe to call
+# from every output path: it is a no-op when nothing is drawn.
+egomat_progress_clear() {
+  [ "$_EGOMAT_PROGRESS_DRAWN" -eq 1 ] || return 0
+  printf '\r\033[K' >&2
+  _EGOMAT_PROGRESS_DRAWN=0
+}
+
+# End the progress display: erase the line and stop drawing.
+egomat_progress_end() {
+  egomat_progress_clear
+  _EGOMAT_PROGRESS_ON=0
 }
 
 # ---------------------------------------------------------------------------
@@ -430,6 +491,7 @@ conflict_ask_available() {
 # answer: nothing is written).
 conflict_ask() {
   local out=$1 ans disp
+  egomat_progress_clear
   disp=$(sanitize_display "${out##*/}")
   if [ "${EGOMAT_INTERACTIVE:-0}" -eq 1 ] && { have kdialog || have zenity; }; then
     ans=$(ui_choose "$EGOMAT_NAME" "$disp already exists. What should I do?" \
@@ -714,6 +776,7 @@ duration_text() {
 # Show the accumulated result, then return the command's exit status.
 finish() {
   local rc=${1:-0} body t
+  egomat_progress_clear
   body=$(report_text)
   t=$(duration_text)
   # $() above strips the trailing newline, so the duration line needs one

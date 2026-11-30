@@ -668,6 +668,66 @@ check "bash completion suggests --fail-fast" bash -c "
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--fail-fast* ]]"
 
+# --- progress line ----------------------------------------------------------
+# Batches of more than one file draw a one-line progress display on
+# standard error while each file is being worked on. It appears on a
+# terminal (or with EGOMAT_PROGRESS=on), stays out of redirected output
+# and --quiet, and --no-progress turns it off explicitly.
+prg="$TMP/progress"
+mkdir -p -- "$prg"
+cp -- "$TMP/photo.png" "$prg/a.png"
+cp -- "$TMP/photo.png" "$prg/b.png"
+
+check "progress is hidden when output is redirected" bash -c \
+  "'$EGOMAT' convert -f webp -o '$prg/out1' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/err1.txt' &&
+   ! grep -q $'\\033' '$prg/err1.txt' && ! grep -q $'\\r' '$prg/err1.txt'"
+check "progress line appears when forced on" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert -f webp -o '$prg/out2' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/err2.txt' &&
+   out=\$(cat '$prg/err2.txt') &&
+   [[ \$out == *\$'\\r'\"[1/2]\"* ]] && [[ \$out == *\$'\\r'\"[2/2]\"* ]] &&
+   [[ \$out == *\$'\\033[K'* ]]"
+check "progress line is erased before each message" bash -c \
+  "out=\$(cat '$prg/err2.txt') && [[ \$out == *\$'\\033'\"[Kegomat: \"* ]]"
+check "--no-progress turns the progress line off" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert -f webp --no-progress -o '$prg/out3' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/err3.txt' &&
+   ! grep -q $'\\033' '$prg/err3.txt'"
+check "--quiet suppresses the progress line" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert -f webp --quiet -o '$prg/out4' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/err4.txt' &&
+   ! grep -q $'\\033' '$prg/err4.txt'"
+check "a single file draws no progress line" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert -f webp -o '$prg/out5' '$prg/a.png' >/dev/null 2>'$prg/err5.txt' &&
+   ! grep -q $'\\033' '$prg/err5.txt'"
+check "progress works for optimize and resize" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' optimize -l light -o '$prg/opt' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/eo.txt' &&
+   grep -q $'\\033' '$prg/eo.txt' &&
+   EGOMAT_PROGRESS=on '$EGOMAT' resize 32 -o '$prg/rs' '$prg/a.png' '$prg/b.png' >/dev/null 2>'$prg/er.txt' &&
+   grep -q $'\\033' '$prg/er.txt'"
+escname=$'esc\033[31m.png'
+cp -- "$TMP/photo.png" "$prg/$escname"
+check "progress line sanitizes hostile file names" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert -f webp -o '$prg/esc-out' -- '$prg/$escname' >/dev/null 2>'$prg/err6.txt' &&
+   out=\$(cat '$prg/err6.txt') && [[ \$out != *\$'\\033'\"[31m\"* ]] && [[ \$out == *\"esc\"* ]]"
+check "dry-run plan lines clear the progress line first" bash -c \
+  "EGOMAT_PROGRESS=on '$EGOMAT' convert --dry-run -f webp '$prg/a.png' '$prg/b.png' >'$prg/dry.txt' 2>&1 &&
+   out=\$(cat '$prg/dry.txt') && [[ \$out == *\$'\\033'\"[Kwould \"* ]]"
+if command -v script >/dev/null 2>&1; then
+  check "progress appears on a terminal" bash -c \
+    "script -qec \"'$EGOMAT' convert -f webp -o '$prg/tty' '$prg/a.png' '$prg/b.png'\" /dev/null >'$prg/tty.txt' 2>&1 &&
+     grep -q $'\\033' '$prg/tty.txt'"
+  check "--no-progress keeps a terminal clean" bash -c \
+    "script -qec \"'$EGOMAT' convert -f webp --no-progress -o '$prg/tty2' '$prg/a.png' '$prg/b.png'\" /dev/null >'$prg/tty2.txt' 2>&1 &&
+     ! grep -q $'\\033' '$prg/tty2.txt'"
+fi
+check "help mentions --no-progress" bash -c \
+  "'$EGOMAT' help convert | grep -q -- '--no-progress' &&
+   '$EGOMAT' help optimize | grep -q -- '--no-progress' &&
+   '$EGOMAT' help resize | grep -q -- '--no-progress'"
+check "bash completion suggests --no-progress" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --no-pro); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--no-progress* ]]"
+
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the
 # converted/optimized/already optimal/not smaller/skipped/failed counts
@@ -1247,8 +1307,8 @@ check "exit 1 when every input fails" bash -c \
   "'$EGOMAT' convert -f webp -o '$ec/out' '$ec/bad.png' '$ec/bad2.png' >/dev/null 2>&1; [ \$? -eq 1 ]"
 check "help documents the exit codes" bash -c \
   "'$EGOMAT' help | grep -q 'Exit status'"
-check "README documents the exit codes" bash -c \
-  "grep -q '### Exit codes' '$ROOT/README.md'"
+check "usage docs document the exit codes" bash -c \
+  "grep -q '## Exit codes' '$ROOT/docs/usage.md'"
 
 # A minimal PATH with none of the image optimizers: optimize must refuse
 # the batch before it starts and report the missing dependency as exit 4.

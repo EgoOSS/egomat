@@ -205,10 +205,10 @@ im_safe_source() {
 }
 
 egomat_install_temp_traps() {
-  trap 'egomat_cleanup_temps' EXIT
-  trap 'egomat_cleanup_temps; exit 129' HUP
-  trap 'egomat_cleanup_temps; exit 130' INT
-  trap 'egomat_cleanup_temps; exit 143' TERM
+  trap 'egomat_progress_clear; egomat_cleanup_temps' EXIT
+  trap 'egomat_progress_clear; egomat_cleanup_temps; exit 129' HUP
+  trap 'egomat_progress_clear; egomat_cleanup_temps; exit 130' INT
+  trap 'egomat_progress_clear; egomat_cleanup_temps; exit 143' TERM
 }
 
 image_readable() {
@@ -538,6 +538,7 @@ optimize_one() {
           ;;
         skip)
           if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
+            egomat_progress_clear
             printf 'would skip: %s (target exists: %s)\n' \
               "$(sanitize_display "$src")" "$(sanitize_display "$target")"
           else
@@ -582,6 +583,7 @@ optimize_one() {
     if [ -n "$od" ] && [ ! -d "$od" ]; then
       decision="$decision; create directory $od"
     fi
+    egomat_progress_clear
     printf 'would optimize: %s -> %s (%s; %s)\n' \
       "$(sanitize_display "$src")" "$(sanitize_display "$target")" \
       "$(sanitize_display "$op")" "$(sanitize_display "$decision")"
@@ -806,6 +808,7 @@ cmd_optimize() {
       --force)  OPT_FORCE=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
       --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
+      --no-progress) EGOMAT_PROGRESS=off; shift ;;
       --on-conflict)
         [ $# -ge 2 ] || die_usage "option $1 needs a value"
         OPT_CONFLICT=$(norm_conflict "$2") ||
@@ -843,8 +846,10 @@ cmd_optimize() {
   egomat_install_temp_traps
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
+  egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
+    egomat_progress_step "$f"
     if optimize_one "$f"; then
       ok=$((ok + 1))
     else
@@ -852,6 +857,7 @@ cmd_optimize() {
       egomat_fail_fast_stop optimize && break
     fi
   done
+  egomat_progress_end
   rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }

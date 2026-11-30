@@ -217,6 +217,22 @@ check "recursive WebP output is readable" \
 check "recursive conversion left the real photos unchanged" \
   cmp -s "${work_images[0]}" "${snapshots[0]}"
 
+# The progress display is a rendering detail, but it must not disturb real
+# work: a forced-on batch over the real photos writes the same outputs and
+# marks its progress, and --no-progress keeps the log free of terminal
+# control sequences.
+if [ "${#work_images[@]}" -gt 1 ]; then
+  mkdir -p -- "$TMP/converted/progress" "$TMP/converted/progress2"
+  check "progress display does not disturb a real batch" bash -c \
+    "EGOMAT_PROGRESS=on bash '$EGOMAT' convert -f webp -o '$TMP/converted/progress' -- '${work_images[0]}' '${work_images[1]}' >'$TMP/progress.log' 2>&1 &&
+     grep -q $'\033' '$TMP/progress.log'"
+  check "progress batch output on the real photos is readable" \
+    image_info "$(output_for "${work_images[0]}" "$TMP/converted/progress" webp)"
+  check "--no-progress keeps a real batch free of control sequences" bash -c \
+    "bash '$EGOMAT' convert -f webp --no-progress -o '$TMP/converted/progress2' -- '${work_images[0]}' '${work_images[1]}' >'$TMP/progress2.log' 2>&1 &&
+     ! grep -q $'\033' '$TMP/progress2.log'"
+fi
+
 for i in "${!images[@]}"; do
   check "original sample $((i + 1)) remains unchanged" \
     cmp -s "${images[$i]}" "${snapshots[$i]}"

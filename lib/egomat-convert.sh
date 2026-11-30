@@ -358,6 +358,7 @@ convert_one() {
         ;;
       skip)
         if [ "$EGOMAT_DRY_RUN" -eq 1 ]; then
+          egomat_progress_clear
           printf 'would skip: %s (target exists: %s)\n' \
             "$(sanitize_display "$src")" "$(sanitize_display "$out")"
         else
@@ -396,6 +397,7 @@ convert_one() {
     if [ ! -d "$dir" ]; then
       decision="$decision; create directory $dir"
     fi
+    egomat_progress_clear
     printf 'would %s: %s -> %s (%s; %s)\n' "$kind" \
       "$(sanitize_display "$src")" "$(sanitize_display "$out")" \
       "$(sanitize_display "$op")" "$(sanitize_display "$decision")"
@@ -586,6 +588,7 @@ cmd_convert() {
       --recursive)     OPT_RECURSIVE=1; shift ;;
       --dry-run)       EGOMAT_DRY_RUN=1; shift ;;
       --fail-fast)     EGOMAT_FAIL_FAST=1; shift ;;
+      --no-progress)   EGOMAT_PROGRESS=off; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
@@ -634,8 +637,10 @@ cmd_convert() {
   local f rc=0 ok=0 failed=0
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
+  egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
+    egomat_progress_step "$f"
     if convert_one "$f"; then
       ok=$((ok + 1))
     else
@@ -643,6 +648,7 @@ cmd_convert() {
       egomat_fail_fast_stop convert && break
     fi
   done
+  egomat_progress_end
   rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }
@@ -666,6 +672,7 @@ cmd_resize() {
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
       --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
+      --no-progress) EGOMAT_PROGRESS=off; shift ;;
       --files-from|--files-from0)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         take_file_list resize "$1" "$2"; shift 2 ;;
@@ -723,6 +730,7 @@ cmd_resize() {
       --dry-run)   EGOMAT_DRY_RUN=1; shift ;;
       --recursive) OPT_RECURSIVE=1; shift ;;
       --fail-fast) EGOMAT_FAIL_FAST=1; shift ;;
+      --no-progress) EGOMAT_PROGRESS=off; shift ;;
       --)
         shift
         while [ $# -gt 0 ]; do files+=("$1"); shift; done
@@ -762,8 +770,10 @@ cmd_resize() {
   local f rc=0 ok=0 failed=0 lossless_q=0
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
+  egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
+    egomat_progress_step "$f"
     OPT_FORMAT=$(norm_format "$(file_ext "$f")")
     if [ -z "$OPT_FORMAT" ]; then
       log_error "cannot tell the format of $f"
@@ -797,6 +807,7 @@ cmd_resize() {
   if [ "$lossless_q" -eq 1 ]; then
     log_warn "quality has no effect on png/gif/bmp/tiff/ico files in this batch"
   fi
+  egomat_progress_end
   rc=$(egomat_batch_exit "$failed" "$ok")
   finish "$rc"
 }

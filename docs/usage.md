@@ -24,7 +24,9 @@ command synopsis and option list, `egomat help COMMAND` (for example
 (for example `egomat convert --help`) for a command's options and examples.
 
 Batches of more than one file prefix each per-file message with its position
-(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are.
+(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
+and draw a one-line progress display with the file being worked on while the
+batch runs on a terminal (see [Progress](#progress) below).
 The closing summary lists every written output path and the
 converted/optimized/already optimal/not smaller/skipped/failed counts with
 saved bytes and percentage savings (for example `2 file(s) converted, 3.8 KiB
@@ -152,6 +154,18 @@ non-zero, the summary reports only the files handled so far, and a line on
 stderr says how many inputs were left unprocessed. Skipped inputs (non-images
 found by `--recursive` or outputs skipped by `--on-conflict skip`) and no-op
 results such as `already optimal` are not failures and do not stop the batch.
+
+## Progress
+
+While a multi-file batch runs on a terminal, a one-line progress display on
+standard error shows the file being worked on (`[3/12] photo.jpg`), rewritten
+in place as the batch moves on. The line is erased before every message, so
+per-file messages and the closing summary are never garbled by it. The
+display is hidden automatically when standard error is redirected to a file
+or pipe, when `--quiet` is in effect, and for single-file runs;
+`--no-progress` turns it off explicitly. `EGOMAT_PROGRESS=off` does the same
+from the environment, and `EGOMAT_PROGRESS=on` forces the display on even
+when standard error is not a terminal (handy with `tee`).
 
 ## Exit codes
 

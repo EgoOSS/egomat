@@ -77,16 +77,16 @@ _egomat() {
         opts=(-f --format -q --quality -r --resize --size -o --outdir
               --output-dir -s --suffix --on-conflict --overwrite
               --keep-metadata --delete-source --recursive
-              --files-from --files-from0 --dry-run --fail-fast
+              --files-from --files-from0 --dry-run --fail-fast --no-progress
               --quiet --verbose -h --help) ;;
       optimize)
         opts=(-l --level -o --outdir --output-dir -s --suffix --on-conflict
               --backup --force --recursive
-              --files-from --files-from0 --dry-run --fail-fast --quiet --verbose
+              --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose
               -h --help) ;;
       resize)
         opts=(-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite
-              --recursive --files-from --files-from0 --dry-run --fail-fast
+              --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress
               --quiet --verbose -h --help) ;;
       info)
         opts=(--recursive --files-from --files-from0 --quiet --verbose

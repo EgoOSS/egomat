@@ -46,6 +46,7 @@ Convert options:
                        containing newlines)
       --dry-run        show the plan and write nothing
       --fail-fast      stop the batch after the first failed file
+      --no-progress    do not draw the one-line progress display
 
 Optimize options:
   -l, --level LEVEL    light | balanced | aggressive  (default: balanced)
@@ -62,6 +63,7 @@ Optimize options:
                        containing newlines)
       --dry-run        show the plan and write nothing
       --fail-fast      stop the batch after the first failed file
+      --no-progress    do not draw the one-line progress display
 
 Resize options:
   -q, --quality N      quality 1-100 for lossy re-encode (jpg, webp, avif)
@@ -77,6 +79,7 @@ Resize options:
                        containing newlines)
       --dry-run        show the plan and write nothing
       --fail-fast      stop the batch after the first failed file
+      --no-progress    do not draw the one-line progress display
 
 Info options:
       --recursive      accept directories; list the image files inside
@@ -97,8 +100,11 @@ Global options (before the command):
   (--quiet/--verbose also work after convert, optimize, resize, and info.)
 
 Batches of more than one file prefix each per-file message with its
-position, "[3/12]". The closing summary lists every written output
-path, the converted/optimized/already optimal/not smaller/
+position, "[3/12]", and draw a one-line progress display with the file
+being worked on while the batch runs on a terminal. The progress line
+is hidden when output is redirected or --quiet is given, and
+--no-progress turns it off. The closing summary lists every written
+output path, the converted/optimized/already optimal/not smaller/
 skipped/failed counts with saved bytes and percentage savings, and
 the elapsed time for runs that take a second or more.
 
@@ -182,6 +188,7 @@ Options:
       --fail-fast      stop the batch after the first failed file;
                        by default every input is attempted, even after a
                        failure, and all failures are reported at the end
+      --no-progress    do not draw the one-line progress display
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -194,7 +201,11 @@ Behaviour:
   stripped by default where the backend supports it. A quality request
   for a lossless target (png, gif, bmp, tiff, ico) is warned about, not
   applied. With several input files, each per-file message is prefixed
-  "[i/N]". The closing summary lists every written output path, the
+  "[i/N]". While the batch runs on a terminal, a one-line progress
+  display on standard error shows the file being worked on; it is
+  hidden when output is redirected or --quiet is given, and
+  --no-progress turns it off. The closing summary lists every written
+  output path, the
   converted/skipped/failed counts with saved bytes and percentage
   savings, and the elapsed time. A failure does not stop
   the batch by default: the remaining inputs are attempted and all
@@ -217,6 +228,7 @@ Examples:
   $EGOMAT_NAME convert -f webp --delete-source photo.jpg
   $EGOMAT_NAME convert --dry-run -f webp photo.jpg
   $EGOMAT_NAME convert -f webp --fail-fast --files-from list.txt
+  $EGOMAT_NAME convert -f webp --no-progress --recursive -- photos/
   $EGOMAT_NAME convert -f webp --recursive -o web -- photos/
   $EGOMAT_NAME convert -f webp --files-from list.txt
   printf '%s\n' photo.jpg | $EGOMAT_NAME convert -f png --files-from -
@@ -265,6 +277,7 @@ Options:
       --fail-fast      stop the batch after the first failed file;
                        by default every input is attempted, even after a
                        failure, and all failures are reported at the end
+      --no-progress    do not draw the one-line progress display
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -278,7 +291,10 @@ Behaviour:
   is written in that case. A discarded candidate counts as
   "already optimal" for in-place optimization or "not smaller" for
   an output copy, never as optimized. With several input files, each
-  per-file message is prefixed "[i/N]". The closing summary lists
+  per-file message is prefixed "[i/N]". While the batch runs on a
+  terminal, a one-line progress display on standard error shows the
+  file being worked on; it is hidden when output is redirected or
+  --quiet is given, and --no-progress turns it off. The closing summary lists
   every written output path, the optimized/already optimal/not
   smaller/skipped/failed counts with saved bytes and percentage
   savings, and the elapsed time.
@@ -299,6 +315,7 @@ Examples:
   $EGOMAT_NAME optimize -l light --backup photo.png photo2.jpg
   $EGOMAT_NAME optimize --dry-run --backup photo.jpg
   $EGOMAT_NAME optimize --fail-fast --files-from list.txt
+  $EGOMAT_NAME optimize --no-progress --recursive -- photos/
   $EGOMAT_NAME optimize -l light --recursive -o optimized -- photos/
   $EGOMAT_NAME optimize --files-from list.txt
   $EGOMAT_NAME help optimize
@@ -352,6 +369,7 @@ Options:
       --fail-fast      stop the batch after the first failed file;
                        by default every input is attempted, even after a
                        failure, and all failures are reported at the end
+      --no-progress    do not draw the one-line progress display
       --quiet          print only errors
       --verbose        print backend decisions and errors
   -h, --help           show this help and exit
@@ -362,7 +380,10 @@ Behaviour:
   and --outdir to change the folder. Resizing re-encodes the image, so
   a lossy source (jpg, webp, avif) can lose a little more quality;
   --quality keeps that under control. With several input files, each
-  per-file message is prefixed "[i/N]". The closing summary lists
+  per-file message is prefixed "[i/N]". While the batch runs on a
+  terminal, a one-line progress display on standard error shows the
+  file being worked on; it is hidden when output is redirected or
+  --quiet is given, and --no-progress turns it off. The closing summary lists
   every written output path, the converted/skipped/failed counts with
   saved bytes and percentage savings, and the elapsed time.
   A failure does not stop the batch by default; --fail-fast stops
@@ -385,6 +406,7 @@ Examples:
   $EGOMAT_NAME resize 200 --suffix -small -- photo.png
   $EGOMAT_NAME resize --dry-run 1600 -- photo.jpg
   $EGOMAT_NAME resize 200 --fail-fast --files-from list.txt
+  $EGOMAT_NAME resize 200 --no-progress --recursive -- photos/
   $EGOMAT_NAME resize 200 --recursive -o thumbs -- photos/
   $EGOMAT_NAME resize 200 --files-from list.txt
   $EGOMAT_NAME help resize

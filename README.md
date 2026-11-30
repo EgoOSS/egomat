@@ -38,8 +38,8 @@ on top of the same commands.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
 - **Inspect** any image with `egomat info`.
-- **Batch** whole folders or file lists, with clear per-file progress and a
-  summary of what was converted, skipped, or failed.
+- **Batch** whole folders or file lists, with a live progress display, clear
+  per-file messages, and a summary of what was converted, skipped, or failed.
 - **Right-click actions** for Dolphin, Nautilus, Nemo, Thunar, and Caja.
 
 ## Quick start
