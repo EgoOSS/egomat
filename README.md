@@ -33,6 +33,15 @@ install paths containing control characters. It records what it owns in a
 private (`0600`) manifest under the Egomat library directory, and it never
 edits `PATH` or shell startup files.
 
+The installer runs with a fixed `umask 022`, so the modes of the files and
+directories it creates never depend on the caller's umask. When it runs as
+root, it additionally refuses to write through any directory that other
+accounts can modify or that is not root-owned (shared sticky directories
+such as `/tmp` are tolerated). A `--system` install therefore cannot be
+redirected by an unprivileged account, and a root-run install will not
+leave root-owned files in a user-owned tree — run the installer without
+`sudo` for a user install.
+
 ### Install
 
 Run the installer from a checkout:
@@ -92,8 +101,10 @@ It only fast-forwards the current branch and refuses to fetch when the checkout
 has changes. Pass `--no-fetch` to reinstall the current local checkout instead.
 Installer options such as `--no-kde` and `--no-freedesktop` are passed through;
 repeat the options used for the original install. `--dry-run` skips fetching
-and previews the install actions. The updater runs Git with hooks disabled
-(`core.hooksPath=/dev/null`), so repository hooks are not executed.
+and previews the install actions. The updater runs Git with everything the
+checkout's repository configuration could execute neutralized: hooks
+(`core.hooksPath=/dev/null`), the fsmonitor hook, a configured ssh command,
+credential helpers, and an external diff, with the pager off.
 
 To remove an install, use the same install mode or prefix:
 
@@ -107,9 +118,12 @@ The installer records its managed files and directories in a manifest under
 the Egomat library directory. Uninstall removes only listed files and removes
 listed directories only when they are empty, so unrelated scripts in Nautilus
 or Caja `Egomat` directories are preserved. A `--prefix` uninstall checks that
-each removal stays within that prefix. For installations made before manifests
-were introduced, run `install.sh` once with the same options before uninstalling
-so it can record the installed paths.
+each removal stays within that prefix, refuses install paths containing
+control characters, resolves every path before removing it, and ignores
+manifest records whose paths contain control characters, so a tampered or
+damaged manifest cannot redirect a removal or forge terminal output. For installations made before manifests were introduced, run
+`install.sh` once with the same options before uninstalling so it can record
+the installed paths.
 
 If the Dolphin submenu does not appear right away, log out and back in, or run
 `kbuildsycoca6` (Plasma 6) / `kbuildsycoca5` (Plasma 5).

@@ -8,6 +8,12 @@
 
 set -o pipefail
 
+# Everything this installer creates gets a fixed mode (0755/0644, the
+# manifest 0600). Pin the umask anyway so the directories mkdir creates
+# do not depend on the caller's: a root install run with umask 000 must
+# not leave world-writable directories behind.
+umask 022
+
 SRC=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 MODE=user
@@ -241,6 +247,53 @@ managed_path() {
   path_within "$path" "$PREFIX" || path_within "$path" "$DATA_HOME" || path_within "$path" "$CONFIG_HOME"
 }
 
+# When the installer runs as root, every directory it writes through must
+# be one that other accounts cannot modify: a directory another account
+# can write to or rename entries in lets that account redirect what root
+# installs (and what a later root-run uninstall removes). Shared sticky
+# directories in the /tmp pattern are tolerated — the sticky bit stops
+# other accounts from replacing entries that already exist — but every
+# other directory must be owned by root and writable by root alone. This
+# also refuses a root-run install into a user-owned tree; run the
+# installer without sudo for a user install.
+#
+# The path is resolved first so a symlinked component is checked as the
+# directory it really points at, and the whole resolved chain up to the
+# filesystem root is examined. The root directory itself is exempt from
+# the ownership rule (it cannot be replaced or renamed), but not from
+# the writability rule.
+dest_chain_ok() {
+  [ "$EUID" -eq 0 ] || return 0
+  local cur owner mode m
+  capture_path_to cur realpath -m -- "$1" || return 1
+  while :; do
+    if [ -d "$cur" ]; then
+      capture_path_to owner stat -L -c '%u' -- "$cur" || return 1
+      capture_path_to mode stat -L -c '%a' -- "$cur" || return 1
+      case $owner in ''|*[!0-9]*) warn "could not check the owner of: $cur"; return 1 ;; esac
+      case $mode in ''|*[!0-7]*) warn "could not check the mode of: $cur"; return 1 ;; esac
+      m=$((8#$mode))
+      if [ $((m & 8#1002)) -ne $((8#1002)) ]; then
+        # Not sticky and world-writable (the /tmp pattern): root alone
+        # may write here.
+        if [ $((m & 8#22)) -ne 0 ]; then
+          warn "refusing to install as root through a directory other accounts can write: $cur"
+          return 1
+        fi
+        if [ "$owner" != 0 ] && [ "$cur" != / ]; then
+          warn "refusing to install as root through a directory owned by another account: $cur"
+          return 1
+        fi
+      fi
+    elif [ -e "$cur" ] || [ -L "$cur" ]; then
+      warn "not a directory on the install path: $cur"
+      return 1
+    fi
+    [ "$cur" = / ] && break
+    cur=$(dirname_of "$cur")
+  done
+}
+
 manifest_has() {
   local wanted_kind=$1 wanted_path=$2 kind path
   [ -f "$MANIFEST" ] || return 1
@@ -296,6 +349,7 @@ init_manifest() {
 
 ensure_dir() {
   local dir=$1 current=$1 parent path canonical i
+  dest_chain_ok "$dir" || return 1
   local -a missing=()
   while [ ! -d "$current" ]; do
     if [ -e "$current" ] || [ -L "$current" ]; then
@@ -461,7 +515,7 @@ go_version_ok() {
 # that must become a file is already a directory.
 preflight() {
   local cmd path canonical f
-  for cmd in basename cp chmod find head mkdir mktemp mv readlink realpath rm sed tr; do
+  for cmd in basename cp chmod find head mkdir mktemp mv readlink realpath rm sed stat tr; do
     require_command "$cmd" || return 1
   done
   for path in "$PREFIX" "$BIN" "$LIB" "$DATA_HOME" "$CONFIG_HOME"; do
@@ -470,6 +524,18 @@ preflight() {
       return 1
     fi
   done
+  # Only check the destination roots this run will actually write into:
+  # CONFIG_HOME is unused outside the per-user Caja scripts, and checking
+  # an unwritten root could refuse an install over nothing.
+  dest_chain_ok "$PREFIX" || return 1
+  dest_chain_ok "$BIN" || return 1
+  dest_chain_ok "$LIB" || return 1
+  if [ "$DO_KDE" -eq 1 ] || [ "$DO_APP" -eq 1 ] || [ "$DO_FM" -eq 1 ] || [ "$DO_COMPLETIONS" -eq 1 ]; then
+    dest_chain_ok "$DATA_HOME" || return 1
+  fi
+  if [ "$DO_FM" -eq 1 ] && [ "$MODE" = user ] && [ "$PREFIX_EXPLICIT" -eq 0 ]; then
+    dest_chain_ok "$CONFIG_HOME" || return 1
+  fi
   for path in "$BIN" "$LIB"; do
     if [ -e "$path" ] || [ -L "$path" ]; then
       capture_path_to canonical realpath -m -- "$path" || return 1

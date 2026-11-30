@@ -1153,11 +1153,65 @@ check "installer did not create the truncated prefix" test ! -e "$hard/prefix-wi
 PLAIN_PREFIX="$hard/uninstall-prefix-with-newline"
 check "install a normal prefix for the uninstaller regression" \
   "$ROOT/install.sh" --prefix "$PLAIN_PREFIX" --no-kde --no-freedesktop --no-completions
-check "uninstaller does not truncate a trailing-newline prefix" bash -c \
-  '"$1" --prefix "$2"$'\''\n'\'' >/dev/null 2>&1 && test -x "$2/bin/egomat"' \
+check "uninstaller refuses a trailing-newline prefix instead of truncating it" bash -c \
+  '! "$1" --prefix "$2"$'\''\n'\'' >/dev/null 2>&1 && test -x "$2/bin/egomat"' \
   _ "$ROOT/uninstall.sh" "$PLAIN_PREFIX"
 check "uninstaller removes the exact normal prefix" \
   "$ROOT/uninstall.sh" --prefix "$PLAIN_PREFIX"
+
+# The install result must not depend on the caller's umask: created
+# directories, files, and the manifest keep their fixed modes even under
+# umask 000.
+UMPREFIX="$hard/umask-prefix"
+check "installer modes do not depend on the caller's umask" bash -c \
+  "umask 000 && '$ROOT/install.sh' --prefix '$UMPREFIX' --no-kde --no-freedesktop --no-completions >/dev/null 2>&1 &&
+   [ \"\$(stat -c %a '$UMPREFIX/lib/egomat')\" = 755 ] &&
+   [ \"\$(stat -c %a '$UMPREFIX/lib/egomat/.egomat-manifest')\" = 600 ] &&
+   [ \"\$(stat -c %a '$UMPREFIX/lib/egomat/bin/egomat')\" = 755 ] &&
+   [ \"\$(stat -c %a '$UMPREFIX/lib/egomat/README.md')\" = 644 ]"
+
+# Control characters in install paths are refused by both scripts.
+CTRLPFX="$hard/ctrl"$'\t'"pfx"
+check "installer refuses a prefix containing control characters" bash -c \
+  '! "$1" --prefix "$2" --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1' \
+  _ "$ROOT/install.sh" "$CTRLPFX"
+check "uninstaller refuses a prefix containing control characters" bash -c \
+  '! "$1" --prefix "$2" --dry-run >/dev/null 2>&1' \
+  _ "$ROOT/uninstall.sh" "$CTRLPFX"
+
+# A tampered manifest must not point the uninstaller at unexpected names:
+# records with control characters in their paths are ignored, and the
+# rest of the uninstall still finishes.
+TAMPER="$hard/tamper"
+ODDNAME='we'$'\033''ird'
+check "install for manifest tampering regression" \
+  "$ROOT/install.sh" --prefix "$TAMPER" --no-kde --no-freedesktop --no-completions
+printf 'keep\n' >"$TAMPER/bin/$ODDNAME"
+printf 'F\0%s\0' "$TAMPER/bin/$ODDNAME" >>"$TAMPER/lib/egomat/.egomat-manifest"
+check "uninstaller ignores manifest records with control characters" bash -c \
+  '"$1" --prefix "$2" >/dev/null 2>&1 && test -e "$3" && test ! -e "$2/bin/egomat"' \
+  _ "$ROOT/uninstall.sh" "$TAMPER" "$TAMPER/bin/$ODDNAME"
+
+# As root, the installer must refuse an install path other accounts can
+# modify. A user namespace makes EUID 0 available without real root. The
+# trees live under /tmp so the namespace (where only the caller's account
+# maps to uid 0) sees a clean ownership chain.
+if unshare -r true 2>/dev/null; then
+  NSTREE=$(mktemp -d /tmp/egomat-ns.XXXXXX) || NSTREE=""
+  if [ -n "$NSTREE" ]; then
+    WWDIR="$NSTREE/world-writable"
+    mkdir -p -- "$WWDIR"
+    chmod 777 -- "$WWDIR"
+    check "root install refuses a world-writable directory on the install path" bash -c \
+      "out=\$(unshare -r '$ROOT/install.sh' --prefix '$WWDIR/pfx' --no-kde --no-freedesktop --no-app --no-completions 2>&1); rc=\$?;
+       [ \$rc -ne 0 ] && ! test -e '$WWDIR/pfx' &&
+       printf '%s' \"\$out\" | grep -q 'other accounts can write'"
+    check "root install into a private directory still works" bash -c \
+      "unshare -r '$ROOT/install.sh' --prefix '$NSTREE/private' --no-kde --no-freedesktop --no-completions >/dev/null 2>&1 &&
+       test -x '$NSTREE/private/bin/egomat'"
+    rm -rf -- "$NSTREE"
+  fi
+fi
 
 check "bash completion lists --no-completions for install" bash -c \
   "source '$ROOT/share/completions/egomat.bash'

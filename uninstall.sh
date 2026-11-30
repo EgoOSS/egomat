@@ -75,6 +75,13 @@ else
 fi
 capture_path_to DATA_HOME realpath -m -- "$DATA_HOME" || { warn "could not resolve data directory"; exit 1; }
 capture_path_to CONFIG_HOME realpath -m -- "$CONFIG_HOME" || { warn "could not resolve config directory"; exit 1; }
+for _chk in "$PREFIX" "$DATA_HOME" "$CONFIG_HOME"; do
+  if [ "$(printf '%s' "$_chk" | LC_ALL=C tr -d '\000-\037\177')" != "$_chk" ]; then
+    warn "install path must not contain control characters"
+    exit 1
+  fi
+done
+unset _chk
 
 MANIFEST="$PREFIX/lib/egomat/.egomat-manifest"
 
@@ -87,6 +94,12 @@ path_within() {
   fi
 }
 
+# True when $1 may be removed. On success sets _SAFE_RESOLVED to the
+# resolved path to actually remove: the manifest names literal paths, so
+# resolving before the removal keeps a symlinked directory swapped in at
+# the last moment from redirecting rm or rmdir somewhere else (rm would
+# only remove a symlink at the final component, but a redirected parent
+# would move the whole removal).
 safe_path() {
   local path=$1 parent base resolved_parent candidate root resolved_root
   case "$path" in
@@ -113,6 +126,7 @@ safe_path() {
   for root in "${roots[@]}"; do
     capture_path_to resolved_root realpath -m -- "$root" || continue
     if path_within "$candidate" "$resolved_root"; then
+      _SAFE_RESOLVED=$candidate
       return 0
     fi
   done
@@ -131,9 +145,20 @@ kind=""
 path=""
 while IFS= read -r -d '' kind && IFS= read -r -d '' path; do
   case "$kind" in
+    F|D) ;;
+    *) warn "ignoring an unknown manifest record"; continue ;;
+  esac
+  # The installer can only record control-character-free paths (it
+  # refuses such prefixes), so a record carrying them is tampered or
+  # damaged. Ignore it instead of printing a name that could repaint the
+  # terminal or forge a log line.
+  if [ "$(printf '%s' "$path" | LC_ALL=C tr -d '\000-\037\177')" != "$path" ]; then
+    warn "ignoring a manifest record with control characters in its path"
+    continue
+  fi
+  case "$kind" in
     F) files+=("$path") ;;
     D) dirs+=("$path") ;;
-    *) warn "ignoring an unknown manifest record" ;;
   esac
 done < "$MANIFEST"
 
@@ -150,7 +175,7 @@ remove_file() {
     printf '   - %s\n' "$path"
     return 0
   fi
-  rm -f -- "$path" || { warn "could not remove file: $path"; return 1; }
+  rm -f -- "$_SAFE_RESOLVED" || { warn "could not remove file: $path"; return 1; }
 }
 
 remove_dir() {
@@ -166,7 +191,7 @@ remove_dir() {
     printf '   - %s/\n' "$path"
     return 0
   fi
-  rmdir -- "$path" 2>/dev/null || :
+  rmdir -- "$_SAFE_RESOLVED" 2>/dev/null || :
 }
 
 clean=0

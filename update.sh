@@ -83,14 +83,26 @@ if [ "$MODE" = system ] && [ "$(id -u)" -ne 0 ] && [ "$DRY" -eq 0 ] &&
   exit 1
 fi
 
-# Never run repository hooks, and silence pager config; a checkout's
-# .git/config must not be able to hook or paginate what update runs.
+# Never run code from the checkout's repository configuration, and
+# silence pager config. Hooks, the fsmonitor hook, a configured ssh
+# command, credential helpers and an external diff can all execute
+# commands during status or fetch; the empty -c values neutralize
+# whatever the checkout's .git/config sets for them.
 run_git() {
+  local -a git_safe=(
+    -c core.hooksPath=/dev/null
+    -c core.fsmonitor=
+    -c core.sshCommand=
+    -c core.askPass=
+    -c credential.helper=
+    -c diff.external=
+    -c core.pager=
+    --no-pager
+  )
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-    command sudo -H -u "$SUDO_USER" git -C "$ROOT" \
-      -c core.hooksPath=/dev/null -c core.pager= --no-pager "$@"
+    command sudo -H -u "$SUDO_USER" git -C "$ROOT" "${git_safe[@]}" "$@"
   else
-    git -C "$ROOT" -c core.hooksPath=/dev/null -c core.pager= --no-pager "$@"
+    git -C "$ROOT" "${git_safe[@]}" "$@"
   fi
 }
 
