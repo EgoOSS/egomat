@@ -1,0 +1,193 @@
+# Usage
+
+[Back to documentation](README.md) · [Main README](../README.md)
+
+```sh
+egomat convert -f webp -q 80 -- *.png
+egomat convert -f avif -r 1920 -o "$HOME/web" -- images/*.jpg
+egomat convert -f webp --recursive -- photos/
+egomat convert -f webp --files-from list.txt
+egomat optimize -l balanced --backup -- photo.jpg
+egomat optimize -l aggressive --force -- photo.png
+egomat optimize -l light -o optimized -- photo.jpg
+egomat resize 1600 -- photo.jpg
+egomat resize 1600 -q 85 -- photo.jpg
+egomat info -- shot.png
+egomat info --recursive photos/
+egomat formats
+egomat assistant
+```
+
+Use `--` before file names that begin with `-`. Run `egomat help` for the full
+command synopsis and option list, `egomat help COMMAND` (for example
+`egomat help convert` or `egomat help optimize`) or `egomat COMMAND --help`
+(for example `egomat convert --help`) for a command's options and examples.
+
+Batches of more than one file prefix each per-file message with its position
+(`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are.
+The closing summary lists every written output path and the
+converted/optimized/already optimal/not smaller/skipped/failed counts with
+saved bytes and percentage savings (for example `2 file(s) converted, 3.8 KiB
+saved (46%)` followed by an `outputs:` list), and adds the elapsed time for
+runs that take a second or more. Optimization candidates that are not
+smaller are reported as `already optimal` for in-place optimization or
+`not smaller` for an output copy, never as `optimized`.
+
+See also: [Optimization](optimization.md) for how the `optimize` command
+decides what to keep.
+
+## Shell completions
+
+The installer places Bash, Zsh, and Fish completions in the standard
+completion directories. They cover commands, options, format and
+optimization-level values, and file arguments. To install one by hand or to
+inspect the script, print it with `egomat completion SHELL`:
+
+```sh
+egomat completion bash > ~/.local/share/bash-completion/completions/egomat
+egomat completion zsh > ~/.zfunc/_egomat
+egomat completion fish > ~/.config/fish/completions/egomat.fish
+```
+
+For Zsh, make sure the target directory is on your `fpath` before `compinit`
+runs. `egomat help completion` shows the same instructions.
+
+## Convert
+
+Supported targets are `png`, `jpg`/`jpeg`, `webp`, `avif`, `gif`, `bmp`,
+`tiff`/`tif`, `ico`, and `pdf`.
+
+```sh
+egomat convert --format webp --quality 80 photo.jpg
+egomat convert --format png --resize 1200x800 --outdir resized -- photo.jpg
+egomat convert --format jpg --keep-metadata photo.png
+```
+
+Conversion never writes over the source. By default it leaves the source in
+place and writes a new file: `photo.jpg` converted to WebP becomes
+`photo.webp`. Converting to the same format uses a `-egomat` name.
+
+When the output name already exists, `--on-conflict POLICY` decides what
+happens: `rename` (the default) writes a unique numbered name
+(`photo-1.webp`, ...), `skip` writes nothing and reports the file as
+skipped, `overwrite` replaces the existing output (never the source), and
+`ask` prompts for each file. `ask` is reserved for interactive sessions —
+a terminal or desktop dialogs — and is refused otherwise.
+`--overwrite` is shorthand for `--on-conflict overwrite`.
+`--delete-source` removes the source after a successful conversion.
+
+`--dry-run` shows the plan instead of writing: one line per input with the
+source, the planned output name (including any rename or overwrite decision),
+the operation, and what would be created. Nothing is written — no outputs,
+backups, or temporary files. `resize` and `optimize` accept `--dry-run` as
+well.
+
+Metadata is stripped by default where the selected backend supports it.
+`--keep-metadata` asks the backend to retain metadata. Backend support varies.
+Removing metadata can remove ICC color profiles and change how an image appears
+in color-managed applications, even when its pixel data is unchanged.
+The conversion command accepts a quality value from 1 to 100 for lossy
+formats; the effect and defaults depend on the encoder. ImageMagick defaults
+to quality 88 for JPEG, 82 for WebP, and 60 for AVIF. A quality value for a
+lossless target (PNG, GIF, BMP, TIFF, ICO) is reported as having no effect
+instead of being silently ignored. Egomat tries the
+available ImageMagick, format-specific, and FFmpeg backends, whose quality
+controls are not equivalent. A target can be listed even when this machine
+lacks a backend capable of producing it. If all applicable backends fail,
+Egomat reports an error and leaves the source and any existing output file
+unchanged.
+
+## Directory input
+
+`convert`, `optimize`, `resize`, and `info` accept directories as inputs when
+`--recursive` is given. Each directory is walked, subdirectories included,
+and every image file inside is processed (for `info`, listed). Files whose
+names do not look
+like images (anything but PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and
+SVG) are skipped by default: they are counted and reported as skipped
+inputs in the final summary, separately from failures, so a folder of
+mixed content never turns into a wall of errors. A directory that holds
+no image at all is reported (`no image files found`), and `info` prints a
+`N file(s), SIZE total` line when more than one file is listed. Hidden
+files and
+directories (names starting with a dot) are ignored, and symbolic links to
+directories are not followed. Without `--recursive`, a directory argument
+is an error before the batch starts.
+
+Outputs are written next to their sources by default, or flattened into
+`--outdir` when one is given; the usual conflict policy then keeps
+duplicate names apart (with `rename`, `photo.webp`, `photo-1.webp`, ...).
+A later release will add a `--preserve-tree` option that mirrors the
+source subdirectory layout.
+
+## File lists
+
+`convert`, `optimize`, `resize`, and `info` can read their input paths from
+a file with `--files-from FILE`, one path per line, or with
+`--files-from0 FILE`, one path per NUL byte. The file name `-` reads
+standard input, so other tools can feed Egomat:
+
+```sh
+egomat convert -f webp --files-from list.txt
+find photos/ -name '*.jpg' -print0 | egomat convert -f avif --files-from0 -
+```
+
+Paths are used exactly as listed — no globbing or word splitting — in list
+order, and blank lines are ignored. Entries are treated exactly like
+command-line arguments: each may be a file, or a directory for
+`--recursive`, and a missing entry is reported as a failure when its turn
+comes. Several `--files-from`/`--files-from0` options may be combined with
+each other and with command-line file arguments; standard input can be
+listed once per run. Use `--files-from0` when file names may contain
+newlines. A missing or unreadable list file stops the run before any file
+is processed.
+
+## Fail fast
+
+`convert`, `resize`, and `optimize` keep going after a failed input by
+default: every remaining file is attempted and the closing summary reports
+all failures. For scripts that need to stop as soon as something goes wrong,
+`--fail-fast` ends the batch after the first failed input. The command exits
+non-zero, the summary reports only the files handled so far, and a line on
+stderr says how many inputs were left unprocessed. Skipped inputs (non-images
+found by `--recursive` or outputs skipped by `--on-conflict skip`) and no-op
+results such as `already optimal` are not failures and do not stop the batch.
+
+## Exit codes
+
+Egomat's exit codes are stable; scripts may rely on them. The same list is
+in `egomat help`.
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Success, including no-ops and skipped inputs. |
+| 1 | Complete failure: the command failed outright, or every input failed. |
+| 2 | Invalid usage: bad or missing options and arguments. |
+| 3 | Partial failure: some inputs failed and others did not. |
+| 4 | Missing dependency: a required tool or installation component is not installed. |
+| 128 + signal | Interrupted: 129 (SIGHUP), 130 (SIGINT), 143 (SIGTERM). |
+
+A batch that converts some files and fails on others exits 3; a batch where
+nothing succeeded exits 1. Skipped inputs (non-images, `--on-conflict skip`)
+are never failures, so a run that only skipped things still exits 0.
+
+## Resize
+
+Resize writes a new file in the source format, with `-resized` added to the
+name by default. `--outdir`, `--suffix`, and `--on-conflict` control the
+output; `--quality` sets the re-encode quality (1–100) for lossy formats
+such as JPEG, WebP, and AVIF, and is reported as ineffective for lossless
+ones (PNG, GIF, BMP, TIFF, ICO); `--dry-run` previews the planned output
+name and geometry without
+writing. Geometry examples include:
+
+```text
+1920       width of 1920 pixels, preserve aspect ratio
+1920x1080  fit within these dimensions
+800x800!   force these exact dimensions
+1920x>     shrink only
+```
+
+ImageMagick accepts its full geometry syntax. The FFmpeg fallback translates
+numeric width and height and `!`; modifiers such as `>`, `<`, `^`, and `%` may
+not be honored by that backend.
