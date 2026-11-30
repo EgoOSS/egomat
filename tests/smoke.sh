@@ -837,6 +837,19 @@ check "resize refuses an out-of-range quality" bash -c \
 check "resize warns about quality on png" bash -c \
   "'$EGOMAT' resize 100 --dry-run -q 70 '$TMP/photo.png' 2>&1 | grep -q 'quality has no effect'"
 
+# ICO output normally regenerates the usual multi-size icon; a requested
+# resize must win instead of being upscaled back to 256 px by the writer.
+if "$IM" -size 16x16 xc:black "$TMP/ico-probe.ico" 2>/dev/null; then
+  check "ico conversion honours a requested size" \
+    "$EGOMAT" convert -f ico -r 40 -o "$TMP/ico40" "$TMP/photo.png"
+  check "ico output keeps the requested size" bash -c \
+    '[ "$("$1" identify -format "%w %h" "$2")" = "40 30" ]' _ "$IM" "$TMP/ico40/photo.ico"
+  check "ico conversion keeps its multi-size default without -r" \
+    "$EGOMAT" convert -f ico -o "$TMP/icoauto" "$TMP/photo.png"
+  check "ico default output has multiple frames" bash -c \
+    '[ "$("$1" identify "$2" | wc -l)" -gt 1 ]' _ "$IM" "$TMP/icoauto/photo.ico"
+fi
+
 # --- info ------------------------------------------------------------------
 check "info runs" "$EGOMAT" info "$TMP/photo.png"
 
@@ -856,6 +869,22 @@ check "info directory without --recursive is refused" bash -c \
 check "info refusal suggests --recursive" bash -c \
   "'$EGOMAT' info '$tree' 2>&1 | grep -q 'use --recursive'"
 
+# The documented exit contract applies to info too: it reads inputs, so a
+# batch where nothing could be read is a failure and a partial batch is 3.
+check "info exits 1 when every input is missing" bash -c \
+  '"$1" info "$2" >/dev/null 2>&1; [ $? -eq 1 ]' _ "$EGOMAT" "$TMP/no-such.png"
+check "info exits 3 when only some inputs are readable" bash -c \
+  '"$1" info "$2" "$3" >/dev/null 2>&1; [ $? -eq 3 ]' \
+  _ "$EGOMAT" "$TMP/no-such.png" "$TMP/photo.png"
+check "info exits 0 when the inputs are readable" bash -c \
+  '"$1" info "$2" >/dev/null 2>&1' _ "$EGOMAT" "$TMP/photo.png"
+if [ "$(id -u)" -ne 0 ]; then
+  check "info reports an unreadable file as a failure" bash -c \
+    'cp -- "$1" "$2" && chmod 000 "$2" &&
+     { "$3" info "$2" >/dev/null 2>&1; rc=$?; } && chmod 644 "$2" && [ "$rc" -eq 1 ]' \
+    _ "$TMP/photo.png" "$TMP/unreadable.png" "$EGOMAT"
+fi
+
 # --- menu entry points -----------------------------------------------------
 check "menu convert" "$EGOMAT" menu convert webp "$TMP/photo.png"
 check "menu optimize" "$EGOMAT" menu optimize light "$TMP/photo.png"
@@ -869,6 +898,8 @@ check "install into a prefix" "$ROOT/install.sh" --prefix "$FAKE" --no-kde
 check "installed launcher runs" "$FAKE/bin/egomat" version
 check "installed launcher converts" "$FAKE/bin/egomat" convert -f webp "$TMP/photo.png" -o "$TMP/inst"
 check "installer rendered the app entry" test -s "$FAKE/share/applications/egomat.desktop"
+check "installer substituted the launcher path into the app entry" bash -c \
+  "grep -qF 'Exec=\"$FAKE/bin/egomat\"' '$FAKE/share/applications/egomat.desktop'"
 KDEPREFIX="$TMP/kde-prefix"
 check "installer renders the KDE service menu" "$ROOT/install.sh" --prefix "$KDEPREFIX" --no-freedesktop
 check "KDE service menu is executable" test -x \
@@ -936,6 +967,22 @@ check "zero and malformed resize geometries are refused" bash -c \
    ! '$EGOMAT' resize 1920x0 '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' resize 100x200x300 '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' resize '<>100' '$TMP/photo.png' >/dev/null 2>&1"
+
+# claim_path reserves an output name before a slow write; it must create the
+# placeholder private in the same step (a separate chmod could follow a
+# symlink swapped in between) and must refuse an existing link.
+check "claim_path sets the mode at creation and does not follow links" bash -c '
+  source "$1/lib/egomat-common.sh"
+  d=$(mktemp -d) || exit 1
+  chmod() { return 99; }
+  claim_path "$d/fresh" || exit 1
+  [ "$(stat -c %a "$d/fresh")" = 600 ] || exit 1
+  printf "keep\n" >"$d/victim"
+  ln -s "$d/victim" "$d/out"
+  claim_path "$d/out" && exit 1
+  [ "$(cat "$d/victim")" = keep ] || exit 1
+  rm -rf -- "$d"
+' _ "$ROOT"
 check "absurd resize geometries are refused" bash -c \
   "! '$EGOMAT' resize 9999999999 '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' resize 100001 '$TMP/photo.png' >/dev/null 2>&1 &&

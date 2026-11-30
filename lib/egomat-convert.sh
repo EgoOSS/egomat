@@ -143,7 +143,14 @@ rt_try_im() {
     avif) a+=(-quality "${OPT_QUALITY:-60}") ;;
     png)  a+=(-define 'png:compression-level=9') ;;
     tiff) a+=(-compress lzw) ;;
-    ico)  a+=(-define 'icon:auto-resize=256,128,64,48,32,16') ;;
+    ico)
+      # The multi-size default belongs to plain conversions. When a size was
+      # requested, honour it: the writer would otherwise upscale the resized
+      # image to 256 px and silently ignore the geometry.
+      if [ -z "${OPT_RESIZE-}" ]; then
+        a+=(-define 'icon:auto-resize=256,128,64,48,32,16')
+      fi
+      ;;
     pdf)  a+=(-quality "${OPT_QUALITY:-90}") ;;
   esac
   a+=("$out")
@@ -830,10 +837,12 @@ cmd_info() {
   expand_inputs info "${files[@]}"
   # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
-  local f dims fmt sz count=0 total=0
+  local f dims fmt sz count=0 total=0 ok=0 failed=0
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
-    if [ ! -f "$f" ]; then
-      log_warn "not a file: $f"
+    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+      log_warn "not a readable file: $f"
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
       continue
     fi
     img_dims_to dims "$f"
@@ -844,10 +853,16 @@ cmd_info() {
     printf '  pixels : %s\n' "$(sanitize_display "${dims:-unknown}")"
     printf '  size   : %s (%s)\n' "$sz" "$(human "$sz")"
     count=$((count + 1))
+    ok=$((ok + 1))
     total=$((total + sz))
   done
   # The total goes to stderr so that stdout stays a plain per-file listing.
   if [ "$count" -gt 1 ] && [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
     log_info "$count file(s), $(human "$total") total"
   fi
+  # Same exit contract as the commands that write files: all inputs
+  # unreadable is a failure, some unreadable a partial failure.
+  local rc
+  rc=$(egomat_batch_exit "$failed" "$ok")
+  return "$rc"
 }

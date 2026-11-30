@@ -174,24 +174,26 @@ esc_shell() {
 # _render_subst VAR KEY VALUE: replace every occurrence of KEY in VAR with
 # VALUE, literally. Unlike sed / \${var//k/v} replacement, '&', '\', '|' and
 # the like in VALUE are inserted verbatim.
+#
+# The result goes back through printf -v instead of a nameref (local -n):
+# namerefs need bash 4.3, while egomat supports bash 4.2 and up.
 _render_subst() {
-  local -n __out=$1
-  local key=$2 val=$3 rest pre
-  rest=$__out
-  __out=
+  local _var=$1 key=$2 val=$3 rest out="" pre
+  rest=${!_var}
   while :; do
     case $rest in
       *"$key"*)
         pre=${rest%%"$key"*}
-        __out+=$pre$val
+        out+=$pre$val
         rest=${rest#*"$key"}
         ;;
       *)
-        __out+=$rest
-        return 0
+        out+=$rest
+        break
         ;;
     esac
   done
+  printf -v "$_var" '%s' "$out"
 }
 
 path_within() {

@@ -419,10 +419,12 @@ Options:
 Behaviour:
   Prints the path, format, pixel dimensions, and byte size for each
   file, and a "N file(s), SIZE total" line on standard error when more
-  than one file is listed. Files that are not readable images are
-  reported on stderr and skipped; info never modifies a file. Use "--"
-  before file names that begin with a dash. Global --quiet/--verbose go
-  before the command, e.g. "$EGOMAT_NAME --verbose info photo.png".
+  than one file is listed. Files that are not readable are reported on
+  stderr and skipped; info never modifies a file. As for the other
+  commands, exit status 1 means no input could be read and 3 means only
+  some could. Use "--" before file names that begin with a dash. Global
+  --quiet/--verbose go before the command, e.g.
+  "$EGOMAT_NAME --verbose info photo.png".
 
 Examples:
   $EGOMAT_NAME info photo.png

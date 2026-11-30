@@ -377,9 +377,10 @@ safe_mv_file() {
 # cannot be created. Commands use this to reserve an output name before a
 # slow conversion; the real write replaces the placeholder afterwards.
 claim_path() {
-  ( set -o noclobber; : > "$1" ) 2>/dev/null || return 1
-  # a reserved output name is private while it is being prepared
-  chmod 0600 -- "$1" 2>/dev/null || true
+  # Reserve the name and make it private in one step. noclobber refuses to
+  # follow an existing (even dangling) symlink, and the umask applies when the
+  # file is created; a separate chmod would follow a link planted in between.
+  ( set -o noclobber; umask 077; : > "$1" ) 2>/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -553,6 +554,8 @@ expand_inputs() {
         die_usage "$cmd: input is a directory (use --recursive): $item"
       fi
       safe_path_to item_safe "$item"
+      # GNU find quotes control characters in its own diagnostics, so a
+      # hostile directory name cannot reach the terminal through them.
       while IFS= read -r -d '' f; do
         if [ -L "$f" ] && [ ! -f "$f" ]; then
           log_verbose "skipping (unusable link): $f"
