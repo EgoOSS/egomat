@@ -135,16 +135,14 @@ EGOMAT_GUI="$BIN/egomat-gui"
 MANIFEST="$LIB/.egomat-manifest"
 
 VERSION=$(sed -n 's/^EGOMAT_VERSION="\([^"]*\)".*/\1/p' "$SRC/lib/egomat-common.sh" 2>/dev/null | head -n 1)
+# The version ends up in generated menu files; keep it to plain identifier
+# characters so a damaged checkout cannot inject control bytes there.
+VERSION=${VERSION//[^A-Za-z0-9._+~-]/}
 [ -n "$VERSION" ] || VERSION=0.0.0
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-# Escape a value for insertion. Values are inserted literally by
-# _render_subst (nothing is fed back through sed or glob expansion), so no
-# sed-style '&' / '|' / '\' escaping is needed here.
-esc() { printf '%s' "$1"; }
-
 # Escape a path for a double-quoted Exec= line in a .desktop/.nemo_action
 # file: "%" becomes "%%" so field codes are not expanded, and shell-style
 # specials inside double quotes are backslash-escaped so a prefix cannot break
@@ -171,25 +169,58 @@ esc_shell() {
   printf '%s' "$s"
 }
 
-# _render_subst VAR KEY VALUE: replace every occurrence of KEY in VAR with
-# VALUE, literally. Unlike sed / \${var//k/v} replacement, '&', '\', '|' and
-# the like in VALUE are inserted verbatim.
+# substitute VAR KEY VALUE [KEY VALUE ...]: replace known @KEY@ tokens in VAR
+# in a single pass. Values are inserted verbatim, and text inserted for one
+# key is never scanned again for a later key: a prefix containing "@ACTION@"
+# must stay literal in the generated file.
 #
 # The result goes back through printf -v instead of a nameref (local -n):
 # namerefs need bash 4.3, while egomat supports bash 4.2 and up.
-_render_subst() {
-  local _var=$1 key=$2 val=$3 rest out="" pre
+substitute() {
+  local _var=$1 rest out="" pre key tail i found
+  shift
+  local -a keys=() values=()
+  while [ $# -gt 1 ]; do
+    keys+=("$1")
+    values+=("$2")
+    shift 2
+  done
   rest=${!_var}
-  while :; do
+  while [ -n "$rest" ]; do
     case $rest in
-      *"$key"*)
-        pre=${rest%%"$key"*}
-        out+=$pre$val
-        rest=${rest#*"$key"}
+      *@*) ;;
+      *) out+=$rest; break ;;
+    esac
+    pre=${rest%%@*}
+    out+=$pre
+    rest=${rest#*@}
+    case $rest in
+      *@*)
+        key=${rest%%@*}
+        tail=${rest#*@}
+        case $key in
+          ''|*[!A-Z0-9_]*)
+            # Not a placeholder (for example the @ in files[@]); emit the
+            # at sign and keep scanning from the character after it.
+            out+='@'
+            continue
+            ;;
+        esac
+        found=0
+        for i in "${!keys[@]}"; do
+          if [ "$key" = "${keys[i]}" ]; then
+            out+=${values[i]}
+            found=1
+            break
+          fi
+        done
+        [ "$found" -eq 1 ] || out+="@$key@"
+        rest=$tail
         ;;
       *)
+        out+='@'
         out+=$rest
-        break
+        rest=""
         ;;
     esac
   done
@@ -219,16 +250,31 @@ manifest_has() {
   return 1
 }
 
+# The manifest tells uninstall which paths it may remove. Keep it private:
+# a group- or world-writable manifest would let another account add paths to
+# a root-run uninstall.
+manifest_secure() {
+  [ -f "$MANIFEST" ] && [ ! -L "$MANIFEST" ] || {
+    warn "install manifest is not a regular file: $MANIFEST"
+    return 1
+  }
+  chmod 0600 -- "$MANIFEST" 2>/dev/null || {
+    warn "could not make the install manifest private: $MANIFEST"
+    return 1
+  }
+}
+
 record_path() {
   local kind=$1 path=$2 existing_kind existing_path
   [ "$DRY" -eq 1 ] && return 0
   if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
-    : > "$MANIFEST" || return 1
+    ( umask 077; : > "$MANIFEST" ) || return 1
     printf 'F\0%s\0' "$MANIFEST" >> "$MANIFEST" || return 1
   elif [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
     warn "install manifest is not a regular file: $MANIFEST"
     return 1
   fi
+  manifest_secure || return 1
   while IFS= read -r -d '' existing_kind && IFS= read -r -d '' existing_path; do
     [ "$existing_kind" = "$kind" ] && [ "$existing_path" = "$path" ] && return 0
   done < "$MANIFEST"
@@ -238,12 +284,13 @@ record_path() {
 init_manifest() {
   [ "$DRY" -eq 1 ] && return 0
   if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
-    : > "$MANIFEST" || return 1
+    ( umask 077; : > "$MANIFEST" ) || return 1
     printf 'F\0%s\0' "$MANIFEST" >> "$MANIFEST" || return 1
   elif [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
     warn "install manifest is not a regular file: $MANIFEST"
     return 1
   fi
+  manifest_secure || return 1
   manifest_has F "$MANIFEST" || printf 'F\0%s\0' "$MANIFEST" >> "$MANIFEST"
 }
 
@@ -261,7 +308,15 @@ ensure_dir() {
     current=$parent
   done
   [ "$DRY" -eq 1 ] && return 0
+  # Resolve before mkdir: with a symlinked parent, mkdir can create the
+  # directory outside the install roots before a post-create check notices.
+  capture_path_to canonical realpath -m -- "$dir" || return 1
+  if ! managed_path "$canonical"; then
+    warn "refusing to follow symlink outside install tree: $dir"
+    return 1
+  fi
   mkdir -p -- "$dir" || return 1
+  # Resolve again after creation to catch a path swapped in between.
   capture_path_to canonical realpath -m -- "$dir" || return 1
   if ! managed_path "$canonical"; then
     warn "refusing to follow symlink outside install tree: $dir"
@@ -292,12 +347,27 @@ inst() {
     warn "missing file: $src"
     return 1
   fi
+  # cp without -T copies *into* an existing directory, and the chmod below
+  # would then change that directory's mode. Refuse instead of nesting a
+  # second file (or trusting a directory planted where a file belongs).
+  if [ -d "$dst" ] && [ ! -L "$dst" ]; then
+    warn "refusing to replace a directory: $dst"
+    return 1
+  fi
   ensure_dir "$(dirname_of "$dst")" || return 1
   record_installed_file "$dst" || return 1
+  # "egomat install" from an installed copy runs this script from the library
+  # directory, so source and destination are the same file. Leave it in place:
+  # cp --remove-destination would delete the source before reading it.
+  if [ "$src" -ef "$dst" ] && [ ! -L "$dst" ]; then
+    chmod "$mode" -- "$dst" || return 1
+    return 0
+  fi
   # --remove-destination replaces a symbolic link at the destination
   # instead of following it: a link planted in the install tree must not
-  # redirect the write to a file elsewhere.
-  cp -f --remove-destination -- "$src" "$dst" || return 1
+  # redirect the write to a file elsewhere. -T keeps a directory at the
+  # destination from turning the copy into a write inside that directory.
+  cp -fT --remove-destination -- "$src" "$dst" || return 1
   chmod "$mode" -- "$dst" || return 1
 }
 
@@ -313,25 +383,29 @@ render() {
     warn "missing template: $src"
     return 1
   fi
+  if [ -d "$dst" ] && [ ! -L "$dst" ]; then
+    warn "refusing to replace a directory: $dst"
+    return 1
+  fi
   local esc_fn=esc_desktop
   case $src in
     */egomat-script.in) esc_fn=esc_shell ;;
   esac
-  # Read the template verbatim and substitute placeholders literally; nothing
-  # is re-scanned, so values containing '&', '\', '|', '$', backticks, quotes
-  # or '%' cannot break out or inject.
+  # Read the template verbatim and substitute all placeholders in one pass;
+  # values containing '&', '\', '|', '$', backticks, quotes, '%' or another
+  # placeholder cannot break out, inject, or be rewritten by a later key.
   local content=""
   IFS= read -r -d '' content < "$src" || true
-  local val
-  val=$("$esc_fn" "$EGOMAT");       _render_subst content @EGOMAT@ "$val"
-  val=$("$esc_fn" "$EGOMAT_GUI");   _render_subst content @EGOMAT_GUI@ "$val"
-  val=$("$esc_fn" "$LIB");          _render_subst content @LIBDIR@ "$val"
-  val=$(esc "$VERSION");            _render_subst content @VERSION@ "$val"
+  local -a subst=()
+  subst+=("EGOMAT" "$("$esc_fn" "$EGOMAT")")
+  subst+=("EGOMAT_GUI" "$("$esc_fn" "$EGOMAT_GUI")")
+  subst+=("LIBDIR" "$("$esc_fn" "$LIB")")
+  subst+=("VERSION" "$VERSION")
   local kv
   for kv in "$@"; do
-    val=$(esc "${kv#*=}")
-    _render_subst content "@${kv%%=*}@" "$val"
+    subst+=("${kv%%=*}" "${kv#*=}")
   done
+  substitute content "${subst[@]}"
   ensure_dir "$(dirname_of "$dst")" || return 1
   record_installed_file "$dst" || return 1
   # Render into a temporary file and move it into place: writing straight
@@ -349,6 +423,123 @@ render() {
   # rendered file being dropped under a random name inside the directory
   # the symlink points at.
   mv -fT -- "$tmp" "$dst" || { rm -f -- "$tmp"; return 1; }
+}
+
+# ---------------------------------------------------------------------------
+# Preflight
+# ---------------------------------------------------------------------------
+require_file() {
+  [ -f "$1" ] || { warn "missing required file: $1"; return 1; }
+}
+
+require_command() {
+  have "$1" || { warn "required command not found: $1"; return 1; }
+}
+
+# True when the Go compiler is 1.23 or newer. "devel" toolchains are
+# accepted: they are newer than the last release.
+go_version_ok() {
+  local v major rest minor
+  v=$(go env GOVERSION 2>/dev/null) || return 1
+  case $v in
+    devel*) return 0 ;;
+    go*)    v=${v#go} ;;
+    *)      return 1 ;;
+  esac
+  major=${v%%.*}
+  case $major in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  rest=${v#*.}
+  minor=${rest%%.*}
+  minor=${minor%%[!0-9]*}
+  [ -n "$minor" ] || return 1
+  [ "$major" -gt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -ge 23 ]; }
+}
+
+# Fail before the first write when the checkout is incomplete or a path
+# that must become a file is already a directory.
+preflight() {
+  local cmd path canonical f
+  for cmd in basename cp chmod find head mkdir mktemp mv readlink realpath rm sed tr; do
+    require_command "$cmd" || return 1
+  done
+  for path in "$PREFIX" "$BIN" "$LIB" "$DATA_HOME" "$CONFIG_HOME"; do
+    if { [ -e "$path" ] || [ -L "$path" ]; } && [ ! -d "$path" ]; then
+      warn "not a directory: $path"
+      return 1
+    fi
+  done
+  for path in "$BIN" "$LIB"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      capture_path_to canonical realpath -m -- "$path" || return 1
+      if ! managed_path "$canonical"; then
+        warn "install path resolves outside the managed roots: $path"
+        return 1
+      fi
+    fi
+  done
+  for f in \
+    bin/egomat \
+    install.sh \
+    uninstall.sh \
+    README.md \
+    LICENSE \
+    lib/egomat-common.sh \
+    lib/egomat-tools.sh \
+    lib/egomat-ui.sh \
+    lib/egomat-convert.sh \
+    lib/egomat-optimize.sh \
+    lib/egomat-menu.sh; do
+    require_file "$SRC/$f" || return 1
+  done
+  if [ "$DO_KDE" -eq 1 ]; then
+    require_file "$SRC/share/kio/egomat.desktop.in" || return 1
+  fi
+  if [ "$DO_APP" -eq 1 ]; then
+    require_file "$SRC/share/applications/egomat.desktop.in" || return 1
+    require_file "$SRC/share/icons/egomat.svg" || return 1
+  fi
+  if [ "$DO_FM" -eq 1 ]; then
+    require_file "$SRC/share/nautilus/egomat-script.in" || return 1
+    require_file "$SRC/share/nemo/egomat.nemo_action.in" || return 1
+    require_file "$SRC/share/thunar/egomat-sendto.desktop.in" || return 1
+  fi
+  if [ "$DO_COMPLETIONS" -eq 1 ]; then
+    require_file "$SRC/share/completions/egomat.bash" || return 1
+    require_file "$SRC/share/completions/egomat.zsh" || return 1
+    require_file "$SRC/share/completions/egomat.fish" || return 1
+  fi
+  if [ "$DO_GUI" -eq 1 ]; then
+    require_file "$SRC/go.mod" || return 1
+    if [ ! -d "$SRC/cmd/egomat-gui" ]; then
+      warn "missing source directory: $SRC/cmd/egomat-gui"
+      return 1
+    fi
+    if [ "$DO_APP" -eq 1 ]; then
+      require_file "$SRC/share/applications/egomat-gui.desktop.in" || return 1
+    fi
+    if [ "$DRY" -eq 0 ]; then
+      if ! have go; then
+        warn "--gui needs Go 1.23 or newer to build egomat-gui; install Go or drop --gui"
+        return 1
+      fi
+      if ! go_version_ok; then
+        warn "--gui needs Go 1.23 or newer; found: $(go version 2>/dev/null)"
+        return 1
+      fi
+    fi
+  fi
+  if [ -d "$EGOMAT" ] && [ ! -L "$EGOMAT" ]; then
+    warn "launcher path is a directory: $EGOMAT"
+    return 1
+  fi
+  if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
+    if [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+      warn "install manifest is not a regular file: $MANIFEST"
+      return 1
+    fi
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -379,8 +570,16 @@ step_link() {
     return 0
   fi
   ensure_dir "$BIN" || return 1
+  # ln -s with a directory at the destination creates a link *inside* that
+  # directory and still exits 0, leaving the launcher broken. Refuse it.
+  if [ -d "$EGOMAT" ] && [ ! -L "$EGOMAT" ]; then
+    warn "launcher path is a directory: $EGOMAT"
+    return 1
+  fi
   record_installed_file "$EGOMAT" || return 1
-  if ln -sfn "$LIB/bin/egomat" "$EGOMAT" 2>/dev/null; then
+  if ln -sfn -- "$LIB/bin/egomat" "$EGOMAT" 2>/dev/null &&
+     [ -L "$EGOMAT" ] &&
+     [ "$(readlink -- "$EGOMAT" 2>/dev/null)" = "$LIB/bin/egomat" ]; then
     return 0
   fi
   # Fallback for file systems without symlinks. %q quotes the path so
@@ -417,12 +616,7 @@ step_app() {
 }
 
 step_gui() {
-  if ! have go; then
-    warn "--gui needs Go to build egomat-gui; install Go and rerun, or drop --gui"
-    return 1
-  fi
   say "  egomat-gui -> $EGOMAT_GUI"
-  local built="$SRC/build/egomat-gui"
   if [ "$DRY" -eq 1 ]; then
     printf '   + %s\n' "$EGOMAT_GUI"
     if [ "$DO_APP" -eq 1 ]; then
@@ -430,12 +624,29 @@ step_gui() {
     fi
     return 0
   fi
-  mkdir -p -- "$SRC/build" || return 1
-  if ! (cd "$SRC" && go build -trimpath -ldflags='-s -w' -o "$built" ./cmd/egomat-gui); then
-    warn "could not build egomat-gui"
+  if ! have go; then
+    warn "--gui needs Go to build egomat-gui; install Go and rerun, or drop --gui"
     return 1
   fi
-  inst "$built" "$EGOMAT_GUI" 0755 || return 1
+  # Build outside the checkout (which may be read-only or installed under the
+  # library directory) and outside the installed tree, then copy the result.
+  # That leaves no unmanaged build/ directory behind on reinstall.
+  local build_dir built rc
+  build_dir=$(mktemp -d "${TMPDIR:-/tmp}/egomat-build.XXXXXXXX") || {
+    warn "could not create a temporary build directory"
+    return 1
+  }
+  built=$build_dir/egomat-gui
+  if ! (cd "$SRC" && go build -trimpath -buildvcs=false -mod=readonly \
+        -ldflags='-s -w' -o "$built" ./cmd/egomat-gui); then
+    warn "could not build egomat-gui"
+    rm -rf -- "$build_dir"
+    return 1
+  fi
+  inst "$built" "$EGOMAT_GUI" 0755
+  rc=$?
+  rm -rf -- "$build_dir"
+  [ "$rc" -eq 0 ] || return 1
   if [ "$DO_APP" -eq 1 ]; then
     render "$SRC/share/applications/egomat-gui.desktop.in" \
       "$DATA_HOME/applications/egomat-gui.desktop" 0644 || return 1
@@ -526,6 +737,11 @@ step_refresh() {
 # ---------------------------------------------------------------------------
 # Go
 # ---------------------------------------------------------------------------
+if ! preflight; then
+  warn "preflight checks failed; nothing was changed"
+  exit 1
+fi
+
 if [ "$DRY" -eq 1 ]; then
   say "Dry run — nothing is written."
 fi

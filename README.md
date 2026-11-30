@@ -8,6 +8,33 @@ commands.
 
 ## Install
 
+### Before you install
+
+The installer is a local shell script. It does not download or execute code
+from the network, modify your shell startup files, or start a service. The
+optional `--gui` build is the exception: Go may fetch modules according to
+your Go environment. Run the installer from a checkout or release archive you
+trust, and read `install.sh` first.
+
+Egomat needs Bash 4.2 or newer and the usual GNU coreutils. The command itself
+has no build step. Building the optional GUI additionally needs Go 1.23 or
+newer; the installer checks both before it writes anything.
+
+Preview every change first:
+
+```sh
+bash ./install.sh --dry-run
+```
+
+The installer refuses to follow a symlinked directory outside the managed
+install roots, replaces rather than follows a symlink at a destination file,
+and refuses to put a file where a directory already exists. It also rejects
+install paths containing control characters. It records what it owns in a
+private (`0600`) manifest under the Egomat library directory, and it never
+edits `PATH` or shell startup files.
+
+### Install
+
 Run the installer from a checkout:
 
 ```sh
@@ -26,11 +53,13 @@ For a system install, use `/usr/local` and its `share` directory:
 sudo bash ./install.sh --system
 ```
 
+Run a system install as root and keep the prefix root-owned. Do not point
+`--system` or `--prefix` at a directory an unprivileged user can modify.
+
 Other installer options:
 
 ```sh
 bash ./install.sh --prefix "$HOME/opt/egomat"
-bash ./install.sh --dry-run
 bash ./install.sh --no-kde --no-freedesktop --no-app
 bash ./install.sh --no-completions
 bash ./install.sh --gui
@@ -42,6 +71,13 @@ bash ./install.sh --gui
 installer also accepts `--user` and `--system`. `--gui` additionally builds and
 installs the `egomat-gui` window and tray app, which needs Go 1.23 or newer; see
 [Desktop GUI and tray](#desktop-gui-and-tray).
+
+Re-running the installer with the same options upgrades or repairs an
+existing install. The installed command also carries a copy of the installer,
+so `egomat install --prefix DIR` (or `egomat install --system`) can reinstall
+from the library directory; pass the options used for the original install.
+That copy does not include the Go sources, so `--gui` must be rebuilt from a
+source checkout, not from the installed library.
 
 To fetch the current branch's upstream changes and reinstall Egomat, run the
 updater from a clean Git checkout:
@@ -56,7 +92,8 @@ It only fast-forwards the current branch and refuses to fetch when the checkout
 has changes. Pass `--no-fetch` to reinstall the current local checkout instead.
 Installer options such as `--no-kde` and `--no-freedesktop` are passed through;
 repeat the options used for the original install. `--dry-run` skips fetching
-and previews the install actions.
+and previews the install actions. The updater runs Git with hooks disabled
+(`core.hooksPath=/dev/null`), so repository hooks are not executed.
 
 To remove an install, use the same install mode or prefix:
 

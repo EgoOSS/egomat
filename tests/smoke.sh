@@ -897,6 +897,11 @@ printf 'keep me\n' >"$FAKE/share/nautilus/scripts/Egomat/custom-script"
 check "install into a prefix" "$ROOT/install.sh" --prefix "$FAKE" --no-kde
 check "installed launcher runs" "$FAKE/bin/egomat" version
 check "installed launcher converts" "$FAKE/bin/egomat" convert -f webp "$TMP/photo.png" -o "$TMP/inst"
+check "an installed copy can reinstall itself" bash -c \
+  "'$FAKE/bin/egomat' install --prefix '$FAKE' --no-kde >/dev/null 2>&1 &&
+   '$FAKE/bin/egomat' version"
+check "install manifest is private" bash -c \
+  "test \"\$(stat -c %a '$FAKE/lib/egomat/.egomat-manifest')\" = 600"
 check "installer rendered the app entry" test -s "$FAKE/share/applications/egomat.desktop"
 check "installer substituted the launcher path into the app entry" bash -c \
   "grep -qF 'Exec=\"$FAKE/bin/egomat\"' '$FAKE/share/applications/egomat.desktop'"
@@ -922,12 +927,40 @@ check "installer did not write through the symlink" bash -c \
 check "installer wrote a real file at the destination" bash -c \
   "test -f '$LINKED/share/applications/egomat.desktop' && ! test -L '$LINKED/share/applications/egomat.desktop'"
 
+# ln -s with a directory at the destination would create a link inside it,
+# report success, and leave the launcher unusable. Preflight must refuse.
+LAUNCHDIR="$TMP/launcher-dir"
+mkdir -p -- "$LAUNCHDIR/bin/egomat"
+check "installer refuses a directory at the launcher path" bash -c \
+  "! '$ROOT/install.sh' --prefix '$LAUNCHDIR' --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   test -d '$LAUNCHDIR/bin/egomat' &&
+   ! test -L '$LAUNCHDIR/bin/egomat' &&
+   ! test -e '$LAUNCHDIR/bin/egomat/egomat' &&
+   ! test -e '$LAUNCHDIR/lib/egomat'"
+
+# A directory where a copied file belongs must not make cp write into it
+# (and then chmod the directory) instead of replacing it.
+PAYDIR="$TMP/payload-dir"
+mkdir -p -- "$PAYDIR/lib/egomat/bin/egomat"
+check "installer refuses a directory where a payload file belongs" bash -c \
+  "! '$ROOT/install.sh' --prefix '$PAYDIR' --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   test -d '$PAYDIR/lib/egomat/bin/egomat' &&
+   ! test -e '$PAYDIR/lib/egomat/bin/egomat/egomat'"
+
 # --- extra hardening regressions -------------------------------------------
 hard="$TMP/hardening"
 mkdir -p -- "$hard"
 cp -- "$TMP/photo.png" "$hard/+plus.png"
 cp -- "$TMP/photo.png" "$hard/a%d.png"
 "$IM" -size 10x10 xc:black "$hard/a0.png" 2>/dev/null
+
+# A prefix containing a placeholder name must survive as literal text:
+# substituted values are not scanned again for later keys.
+ATPFX="$hard/@ACTION@pfx"
+check "installer substitutes placeholders only once in a path" bash -c \
+  "'$ROOT/install.sh' --prefix '$ATPFX' --no-kde --no-completions >/dev/null 2>&1 &&
+   grep -F -q 'exec \"$ATPFX/bin/egomat\" assistant --' '$ATPFX/share/nautilus/scripts/Egomat/Egomat...' &&
+   bash -n '$ATPFX/share/nautilus/scripts/Egomat/Egomat...'"
 
 check "a name starting with + converts safely" bash -c \
   "cd '$hard' && '$EGOMAT' convert -f webp -o '$hard/plusout' -- '+plus.png' >/dev/null 2>&1 &&
@@ -1094,6 +1127,15 @@ ln -s -- "$hard/dirlink_outside" "$DIRLINK/share/applications"
 check "installer refuses directory symlink redirecting outside install tree" bash -c \
   "! '$ROOT/install.sh' --prefix '$DIRLINK' --no-kde --no-freedesktop >/dev/null 2>&1 &&
    test ! -e '$hard/dirlink_outside/egomat.desktop'"
+
+# A symlinked parent must be rejected before mkdir creates any directory
+# outside the install tree.
+CHILDLINK="$hard/childlink"
+mkdir -p -- "$CHILDLINK/share" "$hard/childlink_outside"
+ln -s -- "$hard/childlink_outside" "$CHILDLINK/share/nautilus"
+check "installer does not create through a symlinked parent" bash -c \
+  "! '$ROOT/install.sh' --prefix '$CHILDLINK' --no-kde --no-app --no-completions >/dev/null 2>&1 &&
+   ! test -e '$hard/childlink_outside/scripts'"
 
 ROUNINST="$hard/rouninst"
 check "uninstaller exits non-zero when a managed file cannot be removed" bash -c \
