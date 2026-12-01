@@ -113,7 +113,12 @@ available ImageMagick, format-specific, and FFmpeg backends, whose quality
 controls are not equivalent. A target can be listed even when this machine
 lacks a backend capable of producing it. If all applicable backends fail,
 Egomat reports an error and leaves the source and any existing output file
-unchanged.
+unchanged. Run with `--verbose` to see which backend handled each file
+(ImageMagick, a format specialist such as `cwebp`, or FFmpeg) and why every
+backend that did not produce the output failed or was skipped: the failing
+tool's own first error line, or the reason it was not tried (not installed,
+unsupported `--resize`, and so on). Without `--verbose` the messages stay
+short and non-technical.
 
 ## Directory input
 
@@ -223,4 +228,5 @@ writing. Geometry examples include:
 
 ImageMagick accepts its full geometry syntax. The FFmpeg fallback translates
 numeric width and height and `!`; modifiers such as `>`, `<`, `^`, and `%` may
-not be honored by that backend.
+not be honored by that backend. Resize uses the same backend order as
+`convert` and the same `--verbose` backend report.

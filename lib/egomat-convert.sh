@@ -77,11 +77,96 @@ _detect_avifenc_caps() {
 
 # ---------------------------------------------------------------------------
 # Backends. Each returns 0 on success and leaves a complete file at $2.
+#
+# Every backend records why it did not produce the file: the reason it was
+# not tried at all (missing tool, input or option it cannot handle) in
+# _EGOMAT_BACKEND_SKIP, or the first diagnostic line of a tool that ran and
+# failed in _EGOMAT_BACKEND_ERR. rt_convert turns both into the --verbose
+# report, so the default output keeps its short, non-technical messages.
 # ---------------------------------------------------------------------------
+_EGOMAT_BACKEND_ERR=""
+_EGOMAT_BACKEND_SKIP=""
+
+# Run a backend tool with its standard output discarded, keeping the first
+# non-empty line of its standard error in _EGOMAT_BACKEND_ERR as the
+# backend's own diagnostic. Returns the tool's exit status. The captured
+# line is truncated so a chatty tool cannot flood the verbose report, and
+# log_verbose strips control characters before printing it.
+rt_run_tool() {
+  local _err _line
+  _EGOMAT_BACKEND_ERR=""
+  if _err=$("$@" 2>&1 >/dev/null); then
+    return 0
+  fi
+  while IFS= read -r _line; do
+    if [ -n "$_line" ]; then
+      _EGOMAT_BACKEND_ERR=$_line
+      break
+    fi
+  done <<EOF
+$_err
+EOF
+  [ "${#_EGOMAT_BACKEND_ERR}" -le 200 ] ||
+    _EGOMAT_BACKEND_ERR=${_EGOMAT_BACKEND_ERR:0:200}
+  return 1
+}
+
+# Under --verbose, say why a backend did not produce the output: the tool's
+# own error when it ran and failed, the recorded reason when it was not
+# tried, or "wrote no output" when it reported success with nothing behind
+# it. Default mode stays silent here; convert_one reports the concise
+# failure.
+rt_note_failure() {
+  [ "$EGOMAT_LOG_LEVEL" = verbose ] || return 0
+  if [ -n "$_EGOMAT_BACKEND_ERR" ]; then
+    log_verbose "backend $1 failed: $_EGOMAT_BACKEND_ERR"
+  elif [ -n "$_EGOMAT_BACKEND_SKIP" ]; then
+    log_verbose "backend $1 skipped: $_EGOMAT_BACKEND_SKIP"
+  else
+    log_verbose "backend $1 failed: wrote no output"
+  fi
+}
+
+# How the verbose report names ImageMagick here.
+rt_im_label() {
+  local m
+  if m=$(detect_magick 2>/dev/null); then
+    if [ "$m" = magick ]; then
+      printf 'ImageMagick 7 (magick)\n'
+    else
+      printf 'ImageMagick 6 (convert)\n'
+    fi
+  else
+    printf 'ImageMagick\n'
+  fi
+}
+
+# The format specialist rt_try_specialist would use for target $1, or an
+# empty string when the target has none.
+rt_specialist_name() {
+  case $1 in
+    webp) printf 'cwebp\n' ;;
+    avif) printf 'avifenc\n' ;;
+    pdf)  printf 'img2pdf\n' ;;
+    *)    printf '' ;;
+  esac
+}
+
+# Try one SVG renderer and name it in the verbose report on success.
+rt_raster_with() {
+  local tool=$1
+  shift
+  rt_run_tool "$tool" "$@" || return 1
+  log_verbose "svg rasteriser: $tool"
+}
 
 # Rasterise an SVG with a real renderer (better than ImageMagick's fallback).
+# On failure _EGOMAT_BACKEND_ERR holds the first diagnostic line of the last
+# renderer that ran (empty when none is installed).
 rt_rasterize_svg() {
   local src out w="" h=""
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
   case ${OPT_RESIZE-} in
@@ -98,28 +183,33 @@ rt_rasterize_svg() {
   esac
   if have rsvg-convert; then
     if [ -n "$w" ]; then
-      rsvg-convert -w "$w" -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -w "$w" -o "$out" "$src" && return 0
     elif [ -n "$h" ]; then
-      rsvg-convert -h "$h" -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -h "$h" -o "$out" "$src" && return 0
     else
-      rsvg-convert -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -o "$out" "$src" && return 0
     fi
   fi
   if have inkscape; then
-    inkscape "$src" --export-type=png --export-filename="$out" >/dev/null 2>&1 && return 0
+    rt_raster_with inkscape "$src" --export-type=png --export-filename="$out" && return 0
   fi
   if have resvg; then
-    resvg "$src" "$out" >/dev/null 2>&1 && return 0
+    rt_raster_with resvg "$src" "$out" && return 0
   fi
   return 1
 }
 
 rt_try_im() {
-  local src out fmt=$3 err_msg=""
+  local src out fmt=$3
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  detect_magick >/dev/null 2>&1 || return 1
+  if ! detect_magick >/dev/null 2>&1; then
+    _EGOMAT_BACKEND_SKIP="not installed"
+    return 1
+  fi
   rm -f -- "$out" 2>/dev/null
 
   # Still formats get the first frame only, so exactly one file comes out.
@@ -154,36 +244,51 @@ rt_try_im() {
     pdf)  a+=(-quality "${OPT_QUALITY:-90}") ;;
   esac
   a+=("$out")
-  if [ "$EGOMAT_LOG_LEVEL" = verbose ]; then
-    err_msg=$(im "${a[@]}" 2>&1 >/dev/null) && return 0
-    [ -n "$err_msg" ] && log_verbose "ImageMagick failed: ${err_msg%%$'\n'*}"
-    return 1
-  fi
-  im "${a[@]}" >/dev/null 2>&1
+  rt_run_tool im "${a[@]}"
 }
 
 rt_try_specialist() {
   local src out fmt=$3 ext q
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
   ext=$(file_ext "$src")
   rm -f -- "$out" 2>/dev/null
   case $fmt in
     webp)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      case $ext in png|jpg|tiff) ;; *) return 1 ;; esac
-      have cwebp || return 1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      case $ext in png|jpg|tiff) ;; *)
+        _EGOMAT_BACKEND_SKIP="reads png, jpg, and tiff input only"
+        return 1 ;;
+      esac
+      if ! have cwebp; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
       a=(-quiet -mt -q "${OPT_QUALITY:-82}")
       if [ "${OPT_KEEP_METADATA:-0}" -eq 1 ]; then
         a+=(-metadata all)
       fi
-      cwebp "${a[@]}" "$src" -o "$out" >/dev/null 2>&1
+      rt_run_tool cwebp "${a[@]}" "$src" -o "$out"
       ;;
     avif)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      case $ext in png|jpg) ;; *) return 1 ;; esac
-      have avifenc || return 1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      case $ext in png|jpg) ;; *)
+        _EGOMAT_BACKEND_SKIP="reads png and jpg input only"
+        return 1 ;;
+      esac
+      if ! have avifenc; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
       q=${OPT_QUALITY:-60}
       case $q in
         ''|*[!0-9]*) q=60 ;;
@@ -210,14 +315,21 @@ rt_try_specialist() {
           *:ignore-meta:*) a+=(--ignore-exif --ignore-xmp --ignore-icc) ;;
         esac
       fi
-      avifenc "${a[@]}" "$src" "$out" >/dev/null 2>&1
+      rt_run_tool avifenc "${a[@]}" "$src" "$out"
       ;;
     pdf)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      have img2pdf || return 1
-      img2pdf "$src" -o "$out" >/dev/null 2>&1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      if ! have img2pdf; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
+      rt_run_tool img2pdf "$src" -o "$out"
       ;;
     *)
+      _EGOMAT_BACKEND_SKIP="no format specialist for $fmt"
       return 1
       ;;
   esac
@@ -226,9 +338,14 @@ rt_try_specialist() {
 rt_try_ffmpeg() {
   local src out fmt=$3 sc q qv crf
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  have ffmpeg || return 1
+  if ! have ffmpeg; then
+    _EGOMAT_BACKEND_SKIP="not installed"
+    return 1
+  fi
   rm -f -- "$out" 2>/dev/null
   # Only local files and pipes: a name must never make FFmpeg fetch a URL
   # or read a device.
@@ -239,7 +356,10 @@ rt_try_ffmpeg() {
   fi
   if [ -n "${OPT_RESIZE-}" ]; then
     sc=$(ffmpeg_scale "$OPT_RESIZE")
-    [ -n "$sc" ] || return 1
+    if [ -z "$sc" ]; then
+      _EGOMAT_BACKEND_SKIP="cannot express size '$OPT_RESIZE' as a scale filter"
+      return 1
+    fi
     a+=(-vf "$sc")
   fi
   case $fmt in
@@ -264,15 +384,20 @@ rt_try_ffmpeg() {
       ;;
     gif)  a+=(-loop 0) ;;
     png)  a+=(-frames:v 1) ;;
-    *)    return 1 ;;
+    *)
+      _EGOMAT_BACKEND_SKIP="cannot write $fmt"
+      return 1
+      ;;
   esac
   a+=("$out")
-  ffmpeg "${a[@]}" >/dev/null 2>&1
+  rt_run_tool ffmpeg "${a[@]}"
 }
 
 # Convert $1 into $2 as $3, trying every backend that could do the job.
+# Under --verbose, report the backend that produced the file and why each
+# backend that did not produce it failed or was skipped.
 rt_convert() {
-  local src=$1 out=$2 fmt=$3 ext raster=""
+  local src=$1 out=$2 fmt=$3 ext raster="" used="" rc=1 sp_name
   ext=$(file_ext "$src")
 
   case $ext in
@@ -284,7 +409,11 @@ rt_convert() {
         else
           egomat_remove_temp "$raster"
           raster=""
-          log_verbose "no dedicated SVG renderer found, using ImageMagick"
+          if [ -n "$_EGOMAT_BACKEND_ERR" ]; then
+            log_verbose "svg rasterisation failed: $_EGOMAT_BACKEND_ERR"
+          else
+            log_verbose "no dedicated SVG renderer found, using ImageMagick"
+          fi
         fi
       fi
       ;;
@@ -294,14 +423,30 @@ rt_convert() {
   im_safe_source "$src"
   src=$EGOMAT_IM_SOURCE
 
-  local rc=1
-  if rt_try_im "$src" "$out" "$fmt"; then
+  sp_name=$(rt_specialist_name "$fmt")
+  if rt_try_im "$src" "$out" "$fmt" && [ -s "$out" ]; then
     rc=0
-  elif rt_try_specialist "$src" "$out" "$fmt"; then
-    rc=0
-  elif rt_try_ffmpeg "$src" "$out" "$fmt"; then
-    rc=0
+    used=$(rt_im_label)
+  else
+    rt_note_failure "$(rt_im_label)"
   fi
+  if [ "$rc" -ne 0 ] && [ -n "$sp_name" ]; then
+    if rt_try_specialist "$src" "$out" "$fmt" && [ -s "$out" ]; then
+      rc=0
+      used=$sp_name
+    else
+      rt_note_failure "$sp_name"
+    fi
+  fi
+  if [ "$rc" -ne 0 ]; then
+    if rt_try_ffmpeg "$src" "$out" "$fmt" && [ -s "$out" ]; then
+      rc=0
+      used=ffmpeg
+    else
+      rt_note_failure ffmpeg
+    fi
+  fi
+  [ "$rc" -eq 0 ] && log_verbose "backend: $used"
 
   im_safe_cleanup
   [ -n "$raster" ] && egomat_remove_temp "$raster"

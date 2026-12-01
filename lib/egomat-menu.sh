@@ -193,7 +193,9 @@ Options:
                        failure, and all failures are reported at the end
       --no-progress    do not draw the one-line progress display
       --quiet          print only errors
-      --verbose        print backend decisions and errors
+      --verbose        print backend decisions and errors (the backend
+                       used for each file, and why the others failed or
+                       were skipped)
   -h, --help           show this help and exit
 
 Behaviour:
@@ -217,7 +219,10 @@ Behaviour:
   inputs are not failures. With --recursive,
   a directory argument is an error without the flag; with it, nested
   images are converted and skipped non-images are reported in the final
-  summary as skipped inputs, never as failures. Use "--" before
+  summary as skipped inputs, never as failures. Without --verbose the
+  messages stay short and non-technical; --verbose adds the backend that
+  handled each file and the reason behind every backend that failed or was
+  skipped. Use "--" before
   file names that begin with a dash.
 
 Examples:
@@ -374,7 +379,9 @@ Options:
                        failure, and all failures are reported at the end
       --no-progress    do not draw the one-line progress display
       --quiet          print only errors
-      --verbose        print backend decisions and errors
+      --verbose        print backend decisions and errors (the backend
+                       used for each file, and why the others failed or
+                       were skipped)
   -h, --help           show this help and exit
 
 Behaviour:

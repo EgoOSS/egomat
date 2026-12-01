@@ -544,6 +544,52 @@ check "convert stays quiet about quality on webp" bash -c \
 check "unknown format is refused" bash -c "! '$EGOMAT' convert -f nonsense '$TMP/photo.png'"
 check "bad geometry is refused" bash -c "! '$EGOMAT' convert -f png -r 'abc!' '$TMP/photo.png'"
 
+# --- verbose backend reporting ---------------------------------------------
+# --verbose names the backend that handled each file and the reason behind
+# every backend that failed or was skipped; without it the messages stay
+# short and non-technical.
+verb="$TMP/verbose"
+mkdir -p -- "$verb"
+check "verbose convert names the selected backend" bash -c \
+  "'$EGOMAT' convert --verbose -f webp -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'egomat: .*backend: '"
+check "verbose resize names the selected backend" bash -c \
+  "'$EGOMAT' resize --verbose 120 -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'egomat: .*backend: '"
+check "default output carries no backend chatter" bash -c \
+  "! '$EGOMAT' convert -f webp -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'backend'"
+printf 'this is not an image\n' >"$verb/broken.png"
+check "verbose convert reports the backend errors" bash -c \
+  "'$EGOMAT' convert --verbose -f webp -o '$verb/out' '$verb/broken.png' >'$verb/broken.log' 2>&1; \
+   [ \$? -eq 1 ] && grep -q 'failed:' '$verb/broken.log' && \
+   grep -q 'could not convert' '$verb/broken.log'"
+check "default failure keeps a concise message" bash -c \
+  "'$EGOMAT' convert -f webp -o '$verb/out' '$verb/broken.png' >'$verb/broken2.log' 2>&1; \
+   [ \$? -eq 1 ] && grep -q 'could not convert' '$verb/broken2.log' && \
+   ! grep -q 'backend' '$verb/broken2.log'"
+
+# A backend that runs and fails must hand its own diagnostic to the verbose
+# report, and a backend that is not tried must say why.
+VBIN="$TMP/verb-bin"
+mkdir -p -- "$VBIN"
+cat >"$VBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -list ] && [ "$2" = format ]; then
+  printf '%s\n' '   Format  Module    Mode  Description' \
+    '      JPG* JPEG      rw-   JPEG stub' \
+    '      PNG* PNG       rw-   PNG stub' \
+    '     WEBP* WEBP      rw-   WebP stub'
+  exit 0
+fi
+printf '%s\n' 'stub: encode delegate refused this image' >&2
+exit 1
+EOF
+chmod +x "$VBIN/magick"
+check "verbose shows the failing backend's own error" bash -c \
+  "env PATH='$VBIN:$PATH' '$EGOMAT' convert --verbose -f webp -o '$verb/stub' '$TMP/photo.png' 2>&1 | \
+   grep -q 'failed: stub: encode delegate refused this image'"
+check "verbose explains why a backend was skipped" bash -c \
+  "env PATH='$VBIN:$PATH' '$EGOMAT' convert --verbose -f webp -r 320 -o '$verb/stub2' '$TMP/photo.png' 2>&1 | \
+   grep -q 'skipped: does not support --resize'"
+
 # --- unusual paths ---------------------------------------------------------
 mkdir -p -- "$TMP/space dir"
 unusual="$TMP/space dir/odd [x] 'image'.png"

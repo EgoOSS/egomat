@@ -146,6 +146,12 @@ for i in "${!work_images[@]}"; do
   check "conversion left sample $((i + 1)) unchanged" cmp -s "$source" "${snapshots[$i]}"
 done
 
+# --verbose names the backend that handled a real conversion.
+mkdir -p -- "$TMP/converted/verbose"
+check "verbose conversion names the backend for a real photo" bash -c \
+  "bash '$EGOMAT' convert --verbose -f png -o '$TMP/converted/verbose' -- '${work_images[0]}' 2>&1 | \
+   grep -q 'egomat: .*backend: '"
+
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.
 avif_rw=0
