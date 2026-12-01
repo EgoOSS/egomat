@@ -96,7 +96,7 @@ complete -c egomat -n '__fish_seen_subcommand_from install' -l no-kde -d 'skip t
 complete -c egomat -n '__fish_seen_subcommand_from install' -l no-freedesktop -d 'skip the file-manager actions'
 complete -c egomat -n '__fish_seen_subcommand_from install' -l no-app -d 'skip the application-menu entry'
 complete -c egomat -n '__fish_seen_subcommand_from install' -l no-completions -d 'skip the Bash, Zsh, and Fish completions'
-complete -c egomat -n '__fish_seen_subcommand_from install' -l gui -d 'also build and install egomat-gui'
+complete -c egomat -n '__fish_seen_subcommand_from install' -l gui -d 'also build egomat-gui from a sibling checkout (needs Go)'
 complete -c egomat -n '__fish_seen_subcommand_from install' -l no-gui -d 'do not build egomat-gui (default)'
 complete -c egomat -n '__fish_seen_subcommand_from install uninstall' -s n -l dry-run -d 'print what would be done, change nothing'
 

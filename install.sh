@@ -15,6 +15,7 @@ set -o pipefail
 umask 022
 
 SRC=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+GUI_MODULE=github.com/alptekinege/egomat-gui
 
 MODE=user
 PREFIX_ARG=""
@@ -64,7 +65,7 @@ Usage: ./install.sh [options]
   --no-freedesktop    skip the Nautilus, Nemo, Thunar and Caja actions
   --no-app            skip the application-menu entry and the icon
   --no-completions    skip the Bash, Zsh and Fish completions
-  --gui               build and install the egomat-gui window and tray app (needs Go)
+  --gui               build and install egomat-gui (needs Go and ../egomat-gui)
   -n, --dry-run       print what would be done, change nothing
   -h, --help          show this text
 
@@ -577,9 +578,10 @@ preflight() {
     require_file "$SRC/share/completions/egomat.fish" || return 1
   fi
   if [ "$DO_GUI" -eq 1 ]; then
-    require_file "$SRC/go.mod" || return 1
-    if [ ! -d "$SRC/cmd/egomat-gui" ]; then
-      warn "missing source directory: $SRC/cmd/egomat-gui"
+    local gui_src=$SRC/../egomat-gui
+    if [ ! -f "$gui_src/go.mod" ] ||
+       [ "$(sed -n '1{s/^module //p;}' "$gui_src/go.mod")" != "$GUI_MODULE" ]; then
+      warn "--gui needs a sibling egomat-gui checkout at $gui_src"
       return 1
     fi
     if [ "$DO_APP" -eq 1 ]; then
@@ -694,18 +696,23 @@ step_gui() {
     warn "--gui needs Go to build egomat-gui; install Go and rerun, or drop --gui"
     return 1
   fi
-  # Build outside the checkout (which may be read-only or installed under the
-  # library directory) and outside the installed tree, then copy the result.
-  # That leaves no unmanaged build/ directory behind on reinstall.
-  local build_dir built rc
+  # Build outside the checkout and installed tree so no build output is left
+  # behind on reinstall.
+  local build_dir built gui_src rc
   build_dir=$(mktemp -d "${TMPDIR:-/tmp}/egomat-build.XXXXXXXX") || {
     warn "could not create a temporary build directory"
     return 1
   }
   built=$build_dir/egomat-gui
-  if ! (cd "$SRC" && go build -trimpath -buildvcs=false -mod=readonly \
-        -ldflags='-s -w' -o "$built" ./cmd/egomat-gui); then
-    warn "could not build egomat-gui"
+  gui_src=$SRC/../egomat-gui
+  if ! (cd "$gui_src" && go build -trimpath -buildvcs=false -mod=readonly \
+        -ldflags='-s -w' -o "$built" .); then
+    warn "could not build egomat-gui from $gui_src"
+    rm -rf -- "$build_dir"
+    return 1
+  fi
+  if [ ! -f "$built" ]; then
+    warn "egomat-gui build did not produce an executable"
     rm -rf -- "$build_dir"
     return 1
   fi

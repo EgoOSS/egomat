@@ -651,7 +651,7 @@ Options (passed to install.sh):
       --no-freedesktop skip the Nautilus, Nemo, Thunar, and Caja actions
       --no-app         skip the application-menu entry and the icon
       --no-completions skip the Bash, Zsh, and Fish completions
-      --gui            also build and install egomat-gui (needs Go 1.23+)
+      --gui            also build and install egomat-gui (needs Go 1.23+ and ../egomat-gui)
       --no-gui         do not build egomat-gui (default)
   -n, --dry-run        print what would be done, change nothing
   -h, --help           show this help and exit
