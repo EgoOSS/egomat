@@ -76,6 +76,8 @@ fi
 
 check "help runs" "$EGOMAT" help
 check "formats runs" "$EGOMAT" formats
+check "formats lists probed encoding support" bash -c \
+  "'$EGOMAT' formats | grep -q 'Probed encoding support'"
 
 # --- per-command help ------------------------------------------------------
 check "help convert" "$EGOMAT" help convert
@@ -120,6 +122,128 @@ check "help unknown topic is refused" bash -c \
 check "help flag after -- is a filename, not help" bash -c \
   "cd '$TMP' && ! '$EGOMAT' convert -f webp -- --help >/dev/null 2>&1"
 
+# --- formats conversion check ----------------------------------------------
+check "formats query verdict matches its exit status" bash -c "
+  out=\$('$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  if printf '%s' \"\$out\" | grep -q 'jpg -> avif: possible'; then
+    [ \$rc -eq 0 ]
+  else
+    [ \$rc -eq 1 ]
+  fi"
+check "formats query names the first backend when possible" bash -c "
+  out=\$('$EGOMAT' formats --from jpg --to avif 2>/dev/null)
+  printf '%s' \"\$out\" | grep -q 'jpg -> avif: possible' || exit 0
+  printf '%s' \"\$out\" | grep -q 'first backend to attempt:' &&
+    ! printf '%s' \"\$out\" | grep -q 'first backend to attempt: none'"
+check "formats --from=jpeg --to=AVIF normalizes the names" bash -c \
+  "'$EGOMAT' formats --from=jpeg --to=AVIF | grep -q 'jpg -> avif:'"
+check "formats query explains svg rasterisation" bash -c \
+  "'$EGOMAT' formats --from svg --to png | grep -q 'raster'"
+check "formats query explains specialist input limits" bash -c \
+  "'$EGOMAT' formats --from gif --to avif | grep -q 'reads png, jpg input only'"
+check "formats query lists the pdf specialist" bash -c \
+  "'$EGOMAT' formats --from jpg --to pdf | grep -q 'img2pdf'"
+check "formats --from without --to is refused" bash -c \
+  "'$EGOMAT' formats --from jpg >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats --to without --from is refused" bash -c \
+  "'$EGOMAT' formats --to avif >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query rejects an unknown target" bash -c \
+  "'$EGOMAT' formats --from jpg --to nonsense >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query rejects a bad source format" bash -c \
+  "'$EGOMAT' formats --from 'j p g' --to avif >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats --from without a value is refused" bash -c \
+  "'$EGOMAT' formats --from >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats with an unexpected argument is refused" bash -c \
+  "'$EGOMAT' formats extra >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query exits 1 when no backend can do it" bash -c "
+  MINBIN='$TMP/minbin'
+  mkdir -p -- \"\$MINBIN\"
+  for t in bash dirname tr date; do ln -s \"\$(command -v \$t)\" \"\$MINBIN/\$t\"; done
+  out=\$(env PATH=\"\$MINBIN\" '$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'not possible'"
+
+# --- codec probes -----------------------------------------------------------
+# A canned "magick -list format" from a stub ImageMagick: the probe must
+# trust the coder list, not the presence of the tool.
+PROBEBIN="$TMP/probebin"
+mkdir -p -- "$PROBEBIN"
+for t in bash dirname tr date; do ln -s "$(command -v $t)" "$PROBEBIN/$t"; done
+cat >"$PROBEBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -list ] && [ "$2" = format ]; then
+  printf '%s\n' '   Format  Module    Mode  Description' \
+    '      JPG* JPEG      rw-   JPEG stub' \
+    '      PNG* PNG       rw-   PNG stub' \
+    '     WEBP* WEBP      r--   WebP stub' \
+    '      GIF* GIF       rw+   GIF stub'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$PROBEBIN/magick"
+
+check "probe: a writable coder makes the conversion possible" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to png | grep -q 'jpg -> png: possible'"
+check "probe: a read-only coder is reported as cannot write" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to webp | grep -q 'webp coder is read-only'"
+check "probe: a missing coder beats tool presence" bash -c "
+  out=\$(env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'no avif coder here'"
+check "probe: the listing reports per-target encoding support" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats | grep -q 'Probed encoding support'"
+check "probe: the listing names targets with and without encoders" bash -c "
+  out=\$(env PATH='$PROBEBIN' '$EGOMAT' formats)
+  printf '%s' \"\$out\" | grep -q '^  png   ImageMagick' &&
+    printf '%s' \"\$out\" | grep -q '^  webp  none'"
+
+# --- batch preflight -------------------------------------------------------
+# convert refuses a target no installed backend can write before the batch
+# starts (one message, exit code 4), instead of repeating the same failure
+# for every input. The stub ImageMagick serves the same canned coder list
+# as in the probe tests: png and jpg are writable there, webp is read-only,
+# and avif is missing. The extra coreutils let a permitted batch reach its
+# dry-run plan.
+PREBIN="$TMP/prebin"
+mkdir -p -- "$PREBIN"
+for t in bash dirname tr date sed head od; do ln -s "$(command -v $t)" "$PREBIN/$t"; done
+cp "$PROBEBIN/magick" "$PREBIN/magick"
+
+check "preflight: a target with no usable backend stops the batch" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert -f webp '$TMP/photo.png' '$TMP/photo.jpg' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] &&
+    printf '%s' \"\$out\" | grep -q 'no installed backend can write webp' &&
+    ! printf '%s' \"\$out\" | grep -q 'could not convert'"
+check "preflight: no output is written for a refused batch" bash -c "
+  env PATH='$PREBIN' '$EGOMAT' convert -f webp -o '$TMP/preflight-out' '$TMP/photo.png' >/dev/null 2>&1
+  [ \$? -eq 4 ] && ! test -e '$TMP/preflight-out'"
+check "preflight: --dry-run refuses a dead target instead of planning" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert --dry-run -f avif '$TMP/photo.png' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] && ! printf '%s' \"\$out\" | grep -q 'would'"
+check "preflight: --verbose names each checked backend" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert --verbose -f webp '$TMP/photo.png' 2>&1)
+  printf '%s' \"\$out\" | grep -q 'webp coder is read-only here' &&
+    printf '%s' \"\$out\" | grep -q 'cwebp' &&
+    printf '%s' \"\$out\" | grep -q 'ffmpeg'"
+check "preflight: a writable target is not refused" bash -c \
+  "env PATH='$PREBIN' '$EGOMAT' convert --dry-run -f png '$TMP/photo.png' 2>&1 | grep -q 'would convert'"
+
+# A cwebp-only machine: webp without --resize is the specialist's job, but
+# with --resize no backend is left and the batch must be refused.
+SPBIN="$TMP/spbin"
+mkdir -p -- "$SPBIN"
+for t in bash dirname tr date sed head od; do ln -s "$(command -v $t)" "$SPBIN/$t"; done
+cat >"$SPBIN/cwebp" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$SPBIN/cwebp"
+
+check "preflight: --resize rules out a specialist-only target" bash -c "
+  out=\$(env PATH='$SPBIN' '$EGOMAT' convert --verbose -f webp -r 100 '$TMP/photo.png' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] && printf '%s' \"\$out\" | grep -q 'does not support --resize'"
+check "preflight: the specialist alone is enough without --resize" bash -c \
+  "env PATH='$SPBIN' '$EGOMAT' convert --dry-run -f webp '$TMP/photo.png' 2>&1 | grep -q 'would convert'"
+
 # --- shell completions -----------------------------------------------------
 check "help completion" "$EGOMAT" help completion
 check "completion --help" "$EGOMAT" completion --help
@@ -145,6 +269,16 @@ check "bash completion suggests formats" bash -c "
   COMP_WORDS=(egomat convert -f we); COMP_CWORD=3
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *webp* ]]"
+check "bash completion suggests formats --from values" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat formats --from j); COMP_CWORD=3
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *jpg* ]]"
+check "bash completion suggests formats options" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat formats --); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--from* ]]"
 check "bash completion suggests levels" bash -c "
   source '$ROOT/share/completions/egomat.bash'
   COMP_WORDS=(egomat optimize -l ag); COMP_CWORD=3
@@ -341,12 +475,13 @@ check "leading-zero quality is not read as octal" bash -c \
   "'$EGOMAT' convert -f webp -q 08 -o '$conf/lz' '$conf/photo.png' >/dev/null 2>&1 &&
    test -s '$conf/lz/photo.webp'"
 
-# resize writes the source format back out; a non-image name must not be
+# resize writes the format the contents have, never the name: a png named
+# "odd.exe" resizes to "odd-resized.png", so a non-image name is not
 # echoed into a new file of that name.
-check "resize refuses a non-image file name" bash -c \
+check "resize does not echo a non-image name into the output" bash -c \
   "cp '$conf/photo.png' '$conf/odd.exe' &&
-   ! '$EGOMAT' resize 100 '$conf/odd.exe' >/dev/null 2>&1 &&
-   ! test -e '$conf/odd-resized.exe'"
+   '$EGOMAT' resize 100 '$conf/odd.exe' >/dev/null 2>&1 &&
+   test -s '$conf/odd-resized.png' && ! test -e '$conf/odd-resized.exe'"
 check "resize accepts -- after the options" bash -c \
   "'$EGOMAT' resize 100 -o '$conf/rout' -- '$conf/photo.png' >/dev/null 2>&1 &&
    test -s '$conf/rout/photo-resized.png'"
@@ -422,6 +557,51 @@ check "log output drops C1 control characters" bash -c \
    ! LC_ALL=C grep -q $'\\xc2\\x9b' '$untrusted/c1.log' &&
    ! LC_ALL=C grep -q $'\\xc2\\x85' '$untrusted/c1.log'"
 
+# --- content detection -----------------------------------------------------
+# What a file is comes from its contents; the name is only a hint. A name
+# that disagrees with the contents gets a warning, and the contents win.
+ident="$TMP/identity"
+mkdir -p -- "$ident"
+cp -- "$TMP/photo.png" "$ident/mis.jpg"
+cp -- "$TMP/photo.jpg" "$ident/alias.jpeg"
+printf 'this is just text, not an image at all\n' >"$ident/junk.jpg"
+"$IM" "$TMP/photo.png" "$ident/shot.psd" 2>/dev/null
+
+check "inputs are identified by their contents" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out' '$ident/mis.jpg' >'$ident/mis.log' 2>&1 &&
+   test -s '$ident/out/mis.webp'"
+check "a mismatched name warns about both formats" bash -c \
+  "grep -q 'contents are png but the name says jpg' '$ident/mis.log' &&
+   grep -q '(treating it as png)' '$ident/mis.log'"
+check "a matching alias name is not a mismatch" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out2' '$ident/alias.jpeg' >'$ident/alias.log' 2>&1 &&
+   ! grep -q 'contents are' '$ident/alias.log'"
+check "resize writes the format the contents have" bash -c \
+  "'$EGOMAT' resize 100 -o '$ident/rout' '$ident/mis.jpg' >/dev/null 2>&1 &&
+   test -s '$ident/rout/mis-resized.png' && ! test -e '$ident/rout/mis-resized.jpg'"
+check "info reports the format from the contents" bash -c \
+  "'$EGOMAT' info '$ident/mis.jpg' | grep -q 'format : png'"
+check "optimize warns when the name disagrees" bash -c \
+  "cp -- '$ident/mis.jpg' '$ident/mis2.jpg' &&
+   '$EGOMAT' optimize -l light '$ident/mis2.jpg' 2>&1 | grep -q 'contents are png'"
+check "svg content is recognized behind a non-svg name" bash -c \
+  "cp -- '$TMP/logo.svg' '$ident/drawing.txt' &&
+   '$EGOMAT' convert -f webp '$ident/drawing.txt' 2>&1 | grep -q 'contents are svg'"
+check "a file that is not a readable image is reported clearly" bash -c \
+  "! '$EGOMAT' convert -f webp -o '$ident/out4' '$ident/junk.jpg' >'$ident/junk.log' 2>&1 &&
+   grep -q 'not a readable image' '$ident/junk.log' &&
+   ! test -e '$ident/out4/junk.webp'"
+check "an unreadable input counts as a failure in the summary" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out5' '$ident/junk.jpg' >'$ident/junk2.log' 2>&1;
+   grep -q '1 file(s) failed' '$ident/junk2.log'"
+check "dry run reports an unreadable input and writes nothing" bash -c \
+  "! '$EGOMAT' convert --dry-run -f webp -o '$ident/out6' '$ident/junk.jpg' >'$ident/dry.log' 2>&1;
+   grep -q 'not a readable image' '$ident/dry.log' && ! test -e '$ident/out6'"
+check "resize refuses a format it cannot write" bash -c \
+  "! '$EGOMAT' resize 100 -o '$ident/rout3' '$ident/shot.psd' >'$ident/psd.log' 2>&1 &&
+   grep -q 'psd is not a supported image format' '$ident/psd.log' &&
+   ! test -e '$ident/rout3'"
+
 # --- conversion ------------------------------------------------------------
 check "png -> webp" "$EGOMAT" convert -f webp "$TMP/photo.png"
 check "webp exists" test -s "$TMP/photo.webp"
@@ -457,6 +637,55 @@ check "convert stays quiet about quality on webp" bash -c \
 
 check "unknown format is refused" bash -c "! '$EGOMAT' convert -f nonsense '$TMP/photo.png'"
 check "bad geometry is refused" bash -c "! '$EGOMAT' convert -f png -r 'abc!' '$TMP/photo.png'"
+
+# --- verbose backend reporting ---------------------------------------------
+# --verbose names the backend that handled each file and the reason behind
+# every backend that failed or was skipped; without it the messages stay
+# short and non-technical.
+verb="$TMP/verbose"
+mkdir -p -- "$verb"
+check "verbose convert names the selected backend" bash -c \
+  "'$EGOMAT' convert --verbose -f webp -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'egomat: .*backend: '"
+check "verbose resize names the selected backend" bash -c \
+  "'$EGOMAT' resize --verbose 120 -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'egomat: .*backend: '"
+check "default output carries no backend chatter" bash -c \
+  "! '$EGOMAT' convert -f webp -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'backend'"
+printf '\211PNG\r\n\032\nthis is not a decodable body\n' >"$verb/broken.png"
+# The PNG signature is intact, so the file reaches the backends as a png
+# and the failure is theirs to report: a file with no known signature at
+# all is reported as not a readable image before any backend runs.
+check "verbose convert reports the backend errors" bash -c \
+  "'$EGOMAT' convert --verbose -f webp -o '$verb/out' '$verb/broken.png' >'$verb/broken.log' 2>&1; \
+   [ \$? -eq 1 ] && grep -q 'failed:' '$verb/broken.log' && \
+   grep -q 'could not convert' '$verb/broken.log'"
+check "default failure keeps a concise message" bash -c \
+  "'$EGOMAT' convert -f webp -o '$verb/out' '$verb/broken.png' >'$verb/broken2.log' 2>&1; \
+   [ \$? -eq 1 ] && grep -q 'could not convert' '$verb/broken2.log' && \
+   ! grep -q 'backend' '$verb/broken2.log'"
+
+# A backend that runs and fails must hand its own diagnostic to the verbose
+# report, and a backend that is not tried must say why.
+VBIN="$TMP/verb-bin"
+mkdir -p -- "$VBIN"
+cat >"$VBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -list ] && [ "$2" = format ]; then
+  printf '%s\n' '   Format  Module    Mode  Description' \
+    '      JPG* JPEG      rw-   JPEG stub' \
+    '      PNG* PNG       rw-   PNG stub' \
+    '     WEBP* WEBP      rw-   WebP stub'
+  exit 0
+fi
+printf '%s\n' 'stub: encode delegate refused this image' >&2
+exit 1
+EOF
+chmod +x "$VBIN/magick"
+check "verbose shows the failing backend's own error" bash -c \
+  "env PATH='$VBIN:$PATH' '$EGOMAT' convert --verbose -f webp -o '$verb/stub' '$TMP/photo.png' 2>&1 | \
+   grep -q 'failed: stub: encode delegate refused this image'"
+check "verbose explains why a backend was skipped" bash -c \
+  "env PATH='$VBIN:$PATH' '$EGOMAT' convert --verbose -f webp -r 320 -o '$verb/stub2' '$TMP/photo.png' 2>&1 | \
+   grep -q 'skipped: does not support --resize'"
 
 # --- unusual paths ---------------------------------------------------------
 mkdir -p -- "$TMP/space dir"
@@ -1099,7 +1328,7 @@ if command -v ffmpeg >/dev/null 2>&1; then
   FFONLY="$hard/ffonly"
   mkdir -p -- "$FFONLY"
   ln -s "$(command -v ffmpeg)" "$FFONLY/ffmpeg"
-  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename; do
+  for tool in bash cat chmod cp dirname head ln mkdir mv od printf rm sed stat tr wc awk mktemp realpath readlink basename; do
     tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$FFONLY/$tool"
   done
   check "ffmpeg fallback refuses unsupported percentage resize instead of guessing" bash -c \
@@ -1111,7 +1340,7 @@ if command -v avifenc >/dev/null 2>&1; then
   AVIFONLY="$hard/avifonly"
   mkdir -p -- "$AVIFONLY"
   ln -s "$(command -v avifenc)" "$AVIFONLY/avifenc"
-  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename grep; do
+  for tool in bash cat chmod cp dirname head ln mkdir mv od printf rm sed stat tr wc awk mktemp realpath readlink basename grep; do
     tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$AVIFONLY/$tool"
   done
   check "avifenc honors quality direction (q90 >= q10)" bash -c \

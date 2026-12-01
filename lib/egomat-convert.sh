@@ -8,8 +8,8 @@ norm_format() {
   f=$(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z')
   f=${f#.}
   case $f in
-    jpeg) f=jpg ;;
-    tif)  f=tiff ;;
+    jpeg|jpe|jfif) f=jpg ;;
+    tif)           f=tiff ;;
   esac
   printf '%s\n' "$f"
 }
@@ -77,11 +77,96 @@ _detect_avifenc_caps() {
 
 # ---------------------------------------------------------------------------
 # Backends. Each returns 0 on success and leaves a complete file at $2.
+#
+# Every backend records why it did not produce the file: the reason it was
+# not tried at all (missing tool, input or option it cannot handle) in
+# _EGOMAT_BACKEND_SKIP, or the first diagnostic line of a tool that ran and
+# failed in _EGOMAT_BACKEND_ERR. rt_convert turns both into the --verbose
+# report, so the default output keeps its short, non-technical messages.
 # ---------------------------------------------------------------------------
+_EGOMAT_BACKEND_ERR=""
+_EGOMAT_BACKEND_SKIP=""
+
+# Run a backend tool with its standard output discarded, keeping the first
+# non-empty line of its standard error in _EGOMAT_BACKEND_ERR as the
+# backend's own diagnostic. Returns the tool's exit status. The captured
+# line is truncated so a chatty tool cannot flood the verbose report, and
+# log_verbose strips control characters before printing it.
+rt_run_tool() {
+  local _err _line
+  _EGOMAT_BACKEND_ERR=""
+  if _err=$("$@" 2>&1 >/dev/null); then
+    return 0
+  fi
+  while IFS= read -r _line; do
+    if [ -n "$_line" ]; then
+      _EGOMAT_BACKEND_ERR=$_line
+      break
+    fi
+  done <<EOF
+$_err
+EOF
+  [ "${#_EGOMAT_BACKEND_ERR}" -le 200 ] ||
+    _EGOMAT_BACKEND_ERR=${_EGOMAT_BACKEND_ERR:0:200}
+  return 1
+}
+
+# Under --verbose, say why a backend did not produce the output: the tool's
+# own error when it ran and failed, the recorded reason when it was not
+# tried, or "wrote no output" when it reported success with nothing behind
+# it. Default mode stays silent here; convert_one reports the concise
+# failure.
+rt_note_failure() {
+  [ "$EGOMAT_LOG_LEVEL" = verbose ] || return 0
+  if [ -n "$_EGOMAT_BACKEND_ERR" ]; then
+    log_verbose "backend $1 failed: $_EGOMAT_BACKEND_ERR"
+  elif [ -n "$_EGOMAT_BACKEND_SKIP" ]; then
+    log_verbose "backend $1 skipped: $_EGOMAT_BACKEND_SKIP"
+  else
+    log_verbose "backend $1 failed: wrote no output"
+  fi
+}
+
+# How the verbose report names ImageMagick here.
+rt_im_label() {
+  local m
+  if m=$(detect_magick 2>/dev/null); then
+    if [ "$m" = magick ]; then
+      printf 'ImageMagick 7 (magick)\n'
+    else
+      printf 'ImageMagick 6 (convert)\n'
+    fi
+  else
+    printf 'ImageMagick\n'
+  fi
+}
+
+# The format specialist rt_try_specialist would use for target $1, or an
+# empty string when the target has none.
+rt_specialist_name() {
+  case $1 in
+    webp) printf 'cwebp\n' ;;
+    avif) printf 'avifenc\n' ;;
+    pdf)  printf 'img2pdf\n' ;;
+    *)    printf '' ;;
+  esac
+}
+
+# Try one SVG renderer and name it in the verbose report on success.
+rt_raster_with() {
+  local tool=$1
+  shift
+  rt_run_tool "$tool" "$@" || return 1
+  log_verbose "svg rasteriser: $tool"
+}
 
 # Rasterise an SVG with a real renderer (better than ImageMagick's fallback).
+# On failure _EGOMAT_BACKEND_ERR holds the first diagnostic line of the last
+# renderer that ran (empty when none is installed).
 rt_rasterize_svg() {
   local src out w="" h=""
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
   case ${OPT_RESIZE-} in
@@ -98,28 +183,33 @@ rt_rasterize_svg() {
   esac
   if have rsvg-convert; then
     if [ -n "$w" ]; then
-      rsvg-convert -w "$w" -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -w "$w" -o "$out" "$src" && return 0
     elif [ -n "$h" ]; then
-      rsvg-convert -h "$h" -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -h "$h" -o "$out" "$src" && return 0
     else
-      rsvg-convert -o "$out" "$src" >/dev/null 2>&1 && return 0
+      rt_raster_with rsvg-convert -o "$out" "$src" && return 0
     fi
   fi
   if have inkscape; then
-    inkscape "$src" --export-type=png --export-filename="$out" >/dev/null 2>&1 && return 0
+    rt_raster_with inkscape "$src" --export-type=png --export-filename="$out" && return 0
   fi
   if have resvg; then
-    resvg "$src" "$out" >/dev/null 2>&1 && return 0
+    rt_raster_with resvg "$src" "$out" && return 0
   fi
   return 1
 }
 
 rt_try_im() {
-  local src out fmt=$3 err_msg=""
+  local src out fmt=$3
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  detect_magick >/dev/null 2>&1 || return 1
+  if ! detect_magick >/dev/null 2>&1; then
+    _EGOMAT_BACKEND_SKIP="not installed"
+    return 1
+  fi
   rm -f -- "$out" 2>/dev/null
 
   # Still formats get the first frame only, so exactly one file comes out.
@@ -154,36 +244,54 @@ rt_try_im() {
     pdf)  a+=(-quality "${OPT_QUALITY:-90}") ;;
   esac
   a+=("$out")
-  if [ "$EGOMAT_LOG_LEVEL" = verbose ]; then
-    err_msg=$(im "${a[@]}" 2>&1 >/dev/null) && return 0
-    [ -n "$err_msg" ] && log_verbose "ImageMagick failed: ${err_msg%%$'\n'*}"
-    return 1
-  fi
-  im "${a[@]}" >/dev/null 2>&1
+  rt_run_tool im "${a[@]}"
 }
 
 rt_try_specialist() {
   local src out fmt=$3 ext q
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  ext=$(file_ext "$src")
+  # The input format comes from the contents (see check_input_to), so a
+  # specialist is not skipped just because the source is misnamed. Only
+  # when the contents were not identified does the name decide.
+  ext=${4:-$(file_ext "$src")}
   rm -f -- "$out" 2>/dev/null
   case $fmt in
     webp)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      case $ext in png|jpg|tiff) ;; *) return 1 ;; esac
-      have cwebp || return 1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      case $ext in png|jpg|tiff) ;; *)
+        _EGOMAT_BACKEND_SKIP="reads png, jpg, and tiff input only"
+        return 1 ;;
+      esac
+      if ! have cwebp; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
       a=(-quiet -mt -q "${OPT_QUALITY:-82}")
       if [ "${OPT_KEEP_METADATA:-0}" -eq 1 ]; then
         a+=(-metadata all)
       fi
-      cwebp "${a[@]}" "$src" -o "$out" >/dev/null 2>&1
+      rt_run_tool cwebp "${a[@]}" "$src" -o "$out"
       ;;
     avif)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      case $ext in png|jpg) ;; *) return 1 ;; esac
-      have avifenc || return 1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      case $ext in png|jpg) ;; *)
+        _EGOMAT_BACKEND_SKIP="reads png and jpg input only"
+        return 1 ;;
+      esac
+      if ! have avifenc; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
       q=${OPT_QUALITY:-60}
       case $q in
         ''|*[!0-9]*) q=60 ;;
@@ -210,14 +318,21 @@ rt_try_specialist() {
           *:ignore-meta:*) a+=(--ignore-exif --ignore-xmp --ignore-icc) ;;
         esac
       fi
-      avifenc "${a[@]}" "$src" "$out" >/dev/null 2>&1
+      rt_run_tool avifenc "${a[@]}" "$src" "$out"
       ;;
     pdf)
-      [ -z "${OPT_RESIZE-}" ] || return 1
-      have img2pdf || return 1
-      img2pdf "$src" -o "$out" >/dev/null 2>&1
+      if [ -n "${OPT_RESIZE-}" ]; then
+        _EGOMAT_BACKEND_SKIP="does not support --resize"
+        return 1
+      fi
+      if ! have img2pdf; then
+        _EGOMAT_BACKEND_SKIP="not installed"
+        return 1
+      fi
+      rt_run_tool img2pdf "$src" -o "$out"
       ;;
     *)
+      _EGOMAT_BACKEND_SKIP="no format specialist for $fmt"
       return 1
       ;;
   esac
@@ -226,9 +341,14 @@ rt_try_specialist() {
 rt_try_ffmpeg() {
   local src out fmt=$3 sc q qv crf
   local -a a=()
+  _EGOMAT_BACKEND_ERR=""
+  _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  have ffmpeg || return 1
+  if ! have ffmpeg; then
+    _EGOMAT_BACKEND_SKIP="not installed"
+    return 1
+  fi
   rm -f -- "$out" 2>/dev/null
   # Only local files and pipes: a name must never make FFmpeg fetch a URL
   # or read a device.
@@ -239,7 +359,10 @@ rt_try_ffmpeg() {
   fi
   if [ -n "${OPT_RESIZE-}" ]; then
     sc=$(ffmpeg_scale "$OPT_RESIZE")
-    [ -n "$sc" ] || return 1
+    if [ -z "$sc" ]; then
+      _EGOMAT_BACKEND_SKIP="cannot express size '$OPT_RESIZE' as a scale filter"
+      return 1
+    fi
     a+=(-vf "$sc")
   fi
   case $fmt in
@@ -264,16 +387,23 @@ rt_try_ffmpeg() {
       ;;
     gif)  a+=(-loop 0) ;;
     png)  a+=(-frames:v 1) ;;
-    *)    return 1 ;;
+    *)
+      _EGOMAT_BACKEND_SKIP="cannot write $fmt"
+      return 1
+      ;;
   esac
   a+=("$out")
-  ffmpeg "${a[@]}" >/dev/null 2>&1
+  rt_run_tool ffmpeg "${a[@]}"
 }
 
 # Convert $1 into $2 as $3, trying every backend that could do the job.
+# Under --verbose, report the backend that produced the file and why each
+# backend that did not produce it failed or was skipped.
 rt_convert() {
-  local src=$1 out=$2 fmt=$3 ext raster=""
-  ext=$(file_ext "$src")
+  local src=$1 out=$2 fmt=$3 ext raster="" used="" rc=1 sp_name
+  # The input format comes from the contents when they were identified
+  # (see check_input_to); the name is only the fallback.
+  ext=${EGOMAT_INPUT_FORMAT:-$(file_ext "$src")}
 
   case $ext in
     svg|svgz)
@@ -281,10 +411,17 @@ rt_convert() {
         raster=$EGOMAT_TEMP_PATH
         if rt_rasterize_svg "$src" "$raster"; then
           src=$raster
+          # The raster is a PNG whatever the source was named, and that is
+          # what the backends now read.
+          ext=png
         else
           egomat_remove_temp "$raster"
           raster=""
-          log_verbose "no dedicated SVG renderer found, using ImageMagick"
+          if [ -n "$_EGOMAT_BACKEND_ERR" ]; then
+            log_verbose "svg rasterisation failed: $_EGOMAT_BACKEND_ERR"
+          else
+            log_verbose "no dedicated SVG renderer found, using ImageMagick"
+          fi
         fi
       fi
       ;;
@@ -294,18 +431,298 @@ rt_convert() {
   im_safe_source "$src"
   src=$EGOMAT_IM_SOURCE
 
-  local rc=1
-  if rt_try_im "$src" "$out" "$fmt"; then
+  sp_name=$(rt_specialist_name "$fmt")
+  if rt_try_im "$src" "$out" "$fmt" && [ -s "$out" ]; then
     rc=0
-  elif rt_try_specialist "$src" "$out" "$fmt"; then
-    rc=0
-  elif rt_try_ffmpeg "$src" "$out" "$fmt"; then
-    rc=0
+    used=$(rt_im_label)
+  else
+    rt_note_failure "$(rt_im_label)"
   fi
+  if [ "$rc" -ne 0 ] && [ -n "$sp_name" ]; then
+    if rt_try_specialist "$src" "$out" "$fmt" "$ext" && [ -s "$out" ]; then
+      rc=0
+      used=$sp_name
+    else
+      rt_note_failure "$sp_name"
+    fi
+  fi
+  if [ "$rc" -ne 0 ]; then
+    if rt_try_ffmpeg "$src" "$out" "$fmt" && [ -s "$out" ]; then
+      rc=0
+      used=ffmpeg
+    else
+      rt_note_failure ffmpeg
+    fi
+  fi
+  [ "$rc" -eq 0 ] && log_verbose "backend: $used"
 
   im_safe_cleanup
   [ -n "$raster" ] && egomat_remove_temp "$raster"
   return $rc
+}
+
+# ---------------------------------------------------------------------------
+# Batch preflight. Before a batch starts, convert checks that some backend
+# here could write the requested target at all; when none can, the batch is
+# refused up front with one message (exit 4, missing dependency) instead of
+# repeating the same failure for every input. The decision mirrors the
+# backend order of rt_convert (ImageMagick, then the format specialist,
+# then FFmpeg) and probes codec support the way "egomat formats" does,
+# rather than taking tool presence as proof. Restrictions that depend on
+# the source (a specialist that reads only some input formats) stay with
+# the per-file report: this answers only whether the target itself is
+# writable here.
+#
+# Returns 0 when at least one backend could write target $1 with the
+# current options (OPT_RESIZE rules out the specialists and any size FFmpeg
+# cannot express as a scale filter), 1 when none can. Under --verbose every
+# candidate backend is named with the reason it cannot do the job. A
+# capability list that cannot be read is treated as unknown, never as proof
+# that a backend is missing: the batch then starts and the real error is
+# reported per file.
+# ---------------------------------------------------------------------------
+rt_target_usable() {
+  local fmt=$1 sp im_label="" im_mode=""
+
+  # ImageMagick is first, for every target. The coder list decides, not
+  # the presence of the tool.
+  if detect_magick >/dev/null 2>&1; then
+    im_label=$(rt_im_label)
+    if ! im_format_list_ok; then
+      log_verbose "backend $im_label: cannot read its format list; assuming it can write $fmt"
+      return 0
+    fi
+    if im_can_write "$fmt"; then
+      log_verbose "backend $im_label: can write $fmt"
+      return 0
+    fi
+    im_coder_mode_to im_mode "$fmt"
+    if [ -n "$im_mode" ]; then
+      log_verbose "backend $im_label skipped: $fmt coder is read-only here"
+    else
+      log_verbose "backend $im_label skipped: no $fmt coder here"
+    fi
+  else
+    log_verbose "backend ImageMagick skipped: not installed"
+  fi
+
+  # The format specialist for the target (cwebp, avifenc, img2pdf). Their
+  # presence is their codec probe, and none of them resizes.
+  sp=$(rt_specialist_name "$fmt")
+  if [ -n "$sp" ]; then
+    if [ -n "${OPT_RESIZE-}" ]; then
+      log_verbose "backend $sp skipped: does not support --resize"
+    elif ! have "$sp"; then
+      log_verbose "backend $sp skipped: not installed"
+    else
+      log_verbose "backend $sp: can write $fmt"
+      return 0
+    fi
+  fi
+
+  # FFmpeg is the fallback, and only for the targets rt_try_ffmpeg writes.
+  if have ffmpeg; then
+    case $fmt in
+      jpg|webp|avif|gif|png)
+        if [ -n "${OPT_RESIZE-}" ] && [ -z "$(ffmpeg_scale "$OPT_RESIZE")" ]; then
+          log_verbose "backend ffmpeg skipped: cannot express size '$OPT_RESIZE' as a scale filter"
+        elif ! ffmpeg_lists_ok; then
+          log_verbose "backend ffmpeg: cannot read its encoder lists; assuming it can write $fmt"
+          return 0
+        elif ffmpeg_can_write "$fmt"; then
+          log_verbose "backend ffmpeg: can write $fmt"
+          return 0
+        else
+          log_verbose "backend ffmpeg skipped: no encoder or muxer for $fmt here"
+        fi
+        ;;
+      *)
+        log_verbose "backend ffmpeg skipped: cannot write $fmt"
+        ;;
+    esac
+  else
+    log_verbose "backend ffmpeg skipped: not installed"
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# formats --from/--to: report whether one exact conversion is possible with
+# the tools installed here, and which backend convert would attempt first.
+# The report mirrors the backend order and dispatch rules of rt_convert above
+# (ImageMagick, then a format specialist, then FFmpeg), and probes codec
+# support from the tools' own format lists ("magick -list format", FFmpeg's
+# encoder/decoder/muxer lists) instead of taking tool presence as proof.
+# Returns 0 when at least one backend could handle the pair and 1 when none
+# can.
+# ---------------------------------------------------------------------------
+
+# Print one backend row of the conversion report: number, name, yes/no,
+# and an optional note.
+_rt_row() {
+  printf '    %s. %-24s %s' "$1" "$2" "$3"
+  [ -n "${4-}" ] && printf '  %s' "$4"
+  printf '\n'
+}
+
+rt_report_conversion() {
+  local from=$1 to=$2
+  local eff=$from readfmt=$from m="" n=0 first="" possible=0
+  local im_name im_status im_note=""
+  local sp_tool="" sp_label="" sp_exts="" sp_status="" sp_note=""
+  local ff_name=ffmpeg ff_status="" ff_note="" ff_rc=0
+
+  # SVG input is rasterised to PNG before the backends see it (rt_convert
+  # above), so a specialist that accepts PNG input accepts rasterised SVG
+  # as well.
+  case $from in
+    svg|svgz)
+      if have rsvg-convert || have inkscape || have resvg; then
+        eff=png
+        readfmt=png
+      fi
+      ;;
+  esac
+
+  # ImageMagick is considered first, for every source and target. The probe
+  # reads ImageMagick's own coder list, so a build without the coder is
+  # reported instead of being taken as proof that every target works.
+  local im_mode="" im_src_mode=""
+  if m=$(detect_magick 2>/dev/null); then
+    case $m in
+      magick) im_name='ImageMagick 7 (magick)' ;;
+      *)      im_name='ImageMagick 6 (convert)' ;;
+    esac
+    im_coder_mode_to im_mode "$to"
+    case $im_mode in
+      '')
+        im_status=no; im_note="(no $to coder here)" ;;
+      ?w*)
+        im_status=yes ;;
+      *)
+        im_status=no; im_note="($to coder is read-only here)" ;;
+    esac
+    if [ "$im_status" = yes ]; then
+      im_coder_mode_to im_src_mode "$readfmt"
+      case $im_src_mode in
+        r*) ;;
+        '')
+          im_status=no; im_note="(no $readfmt coder here)" ;;
+        *)
+          im_status=no; im_note="($readfmt coder is write-only here)" ;;
+      esac
+    fi
+  else
+    im_name='ImageMagick'
+    im_status=no
+    im_note='(not installed)'
+  fi
+
+  # The format specialist for the target: cwebp, avifenc, or img2pdf.
+  # Each reads only the source formats listed in rt_try_specialist, and
+  # only when no --resize is given.
+  case $to in
+    webp) sp_tool=cwebp;   sp_label='cwebp (WebP encoder)';   sp_exts='png jpg tiff' ;;
+    avif) sp_tool=avifenc; sp_label='avifenc (AVIF encoder)'; sp_exts='png jpg' ;;
+    pdf)  sp_tool=img2pdf; sp_label='img2pdf (PDF writer)';   sp_exts='' ;;
+  esac
+  if [ -n "$sp_tool" ]; then
+    local sp_reads=1
+    if [ -n "$sp_exts" ]; then
+      case " $sp_exts " in
+        *" $eff "*) ;;
+        *) sp_reads=0 ;;
+      esac
+    fi
+    if [ "$sp_reads" -eq 0 ]; then
+      sp_status=no
+      sp_note="(reads ${sp_exts// /, } input only)"
+    elif have "$sp_tool"; then
+      sp_status=yes
+      sp_note='(only without --resize)'
+    else
+      sp_status=no
+      sp_note='(not installed)'
+    fi
+  fi
+
+  # FFmpeg is the last fallback, and only for the targets rt_try_ffmpeg
+  # writes. The probe checks FFmpeg's own encoder, decoder, and muxer lists
+  # for the exact codec rt_try_ffmpeg would use.
+  case $to in
+    jpg|webp|avif|gif|png)
+      if have ffmpeg; then
+        if ffmpeg_can_write "$to"; then
+          ffmpeg_can_read "$readfmt"
+          ff_rc=$?
+          case $ff_rc in
+            0)
+              ff_status=yes ;;
+            2)
+              ff_status=yes
+              ff_note="($readfmt input is not probed; assuming readable)" ;;
+            *)
+              ff_status=no; ff_note="(cannot read $readfmt here)" ;;
+          esac
+        else
+          ff_status=no
+          ff_note="(no encoder or muxer for $to here)"
+        fi
+      else
+        ff_status=no
+        ff_note='(not installed)'
+      fi
+      ;;
+    *)
+      ff_status=no
+      ff_note="(cannot write $to)"
+      ;;
+  esac
+
+  # The verdict and the first backend up come from the same order.
+  if [ "$im_status" = yes ]; then
+    possible=1; first=$im_name
+  elif [ -n "$sp_tool" ] && [ "$sp_status" = yes ]; then
+    possible=1; first=$sp_label
+  elif [ "$ff_status" = yes ]; then
+    possible=1; first=$ff_name
+  fi
+
+  if [ "$possible" -eq 1 ]; then
+    printf '%s -> %s: possible\n' "$from" "$to"
+    printf '  first backend to attempt: %s\n' "$first"
+  else
+    printf '%s -> %s: not possible\n' "$from" "$to"
+    printf '  first backend to attempt: none\n'
+  fi
+
+  printf '  backends convert would consider, in order:\n'
+  n=$((n + 1)); _rt_row "$n" "$im_name" "$im_status" "$im_note"
+  if [ -n "$sp_tool" ]; then
+    n=$((n + 1)); _rt_row "$n" "$sp_label" "$sp_status" "$sp_note"
+  fi
+  n=$((n + 1)); _rt_row "$n" "$ff_name" "$ff_status" "$ff_note"
+
+  if [ "$possible" -eq 0 ]; then
+    printf '  hint: install one of the missing backends listed above and check again.\n'
+  fi
+  case $from in
+    svg|svgz)
+      if [ "$eff" = png ]; then
+        printf '  note: svg input is rasterised to png first (rsvg-convert, inkscape, or resvg).\n'
+      else
+        printf '  note: svg input needs a rasteriser (rsvg-convert, inkscape, resvg) or ImageMagick to be read.\n'
+      fi
+      ;;
+  esac
+  printf "  note: codec support is probed from the tools' own format lists\n"
+  printf '  ("magick -list format", ffmpeg encoder/decoder/muxer lists); a\n'
+  printf '  probe is not a trial encode, so run a one-file --dry-run first.\n'
+
+  if [ "$possible" -eq 1 ]; then
+    return 0
+  fi
+  return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -631,16 +1048,32 @@ cmd_convert() {
       ;;
   esac
   [ ${#files[@]} -gt 0 ] || die_usage "convert: no input files"
+  # Refuse the batch before it starts when no installed backend can write
+  # the requested target: one clear message instead of the same failure
+  # repeated for every input (optimize refuses a missing optimizer the
+  # same way).
+  if ! rt_target_usable "$OPT_FORMAT"; then
+    die_dependency "convert: no installed backend can write $OPT_FORMAT output here. Run '$EGOMAT_NAME formats' to see what is missing, or use --verbose to see why each backend was rejected."
+  fi
   expand_inputs convert "${files[@]}"
   egomat_install_temp_traps
 
-  local f rc=0 ok=0 failed=0
+  local f rc=0 ok=0 failed=0 in_format irc
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     egomat_progress_step "$f"
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      # Reported as not a readable image above; no backend is tried on it.
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
+      egomat_fail_fast_stop convert && break
+      continue
+    fi
     if convert_one "$f"; then
       ok=$((ok + 1))
     else
@@ -767,30 +1200,43 @@ cmd_resize() {
   OPT_DELETE_SOURCE=0
   OPT_KIND=resize
 
-  local f rc=0 ok=0 failed=0 lossless_q=0
+  local f rc=0 ok=0 failed=0 lossless_q=0 in_format irc
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     egomat_progress_step "$f"
-    OPT_FORMAT=$(norm_format "$(file_ext "$f")")
-    if [ -z "$OPT_FORMAT" ]; then
-      log_error "cannot tell the format of $f"
+    # The format is read from the contents, never trusted from the name:
+    # a misnamed image is resized back out in the format it really is.
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      # Reported as not a readable image above; no backend is tried on it.
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       failed=$((failed + 1))
       egomat_fail_fast_stop resize && break
       continue
     fi
-    # Resize writes the source format back out, so the source name must
-    # be a known image name; anything else (a stray .exe, .txt, ...) must
-    # not be echoed into a new file of that name.
-    if ! is_image_name "$f"; then
-      log_error "cannot resize '$f': not a recognized image name"
-      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
-      failed=$((failed + 1))
-      egomat_fail_fast_stop resize && break
-      continue
+    OPT_FORMAT=$in_format
+    if [ "$irc" -eq 0 ]; then
+      if [ -z "$OPT_FORMAT" ]; then
+        log_error "cannot tell the format of $f"
+        EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+        failed=$((failed + 1))
+        egomat_fail_fast_stop resize && break
+        continue
+      fi
+      # Resize writes the source format back out, so it must be one Egomat
+      # can name; anything else is refused instead of echoed into a new
+      # file of that name.
+      if ! is_image_format "$OPT_FORMAT"; then
+        log_error "cannot resize '$f': $OPT_FORMAT is not a supported image format"
+        EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+        failed=$((failed + 1))
+        egomat_fail_fast_stop resize && break
+        continue
+      fi
     fi
     case $OPT_FORMAT in
       png|gif|bmp|tiff|ico)
@@ -848,7 +1294,7 @@ cmd_info() {
   expand_inputs info "${files[@]}"
   # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
-  local f dims fmt sz count=0 total=0 ok=0 failed=0
+  local f dims fmt sz count=0 total=0 ok=0 failed=0 in_format irc
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       log_warn "not a readable file: $f"
@@ -856,8 +1302,17 @@ cmd_info() {
       failed=$((failed + 1))
       continue
     fi
+    # The format shown is read from the contents; a name that disagrees
+    # gets a warning from check_input_to.
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
+      continue
+    fi
     img_dims_to dims "$f"
-    fmt=$(file_ext "$f")
+    fmt=$in_format
     sz=$(fsize "$f")
     printf '%s\n' "$(sanitize_display "$f")"
     printf '  format : %s\n' "$(sanitize_display "${fmt:-unknown}")"

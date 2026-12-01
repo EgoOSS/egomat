@@ -34,10 +34,13 @@ on top of the same commands.
 
 ## Features
 
-- **Convert** between PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and PDF.
+- **Convert** between PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and PDF,
+  refusing up front when this machine has no backend for the target.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
 - **Inspect** any image with `egomat info`.
+- **Identify** every input by its contents: a misleading name is warned
+  about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear
   per-file messages, and a summary of what was converted, skipped, or failed.
 - **Right-click actions** for Dolphin, Nautilus, Nemo, Thunar, and Caja.
@@ -59,6 +62,7 @@ egomat optimize -l balanced --backup -- photo.jpg
 egomat resize 1600 -- photo.jpg
 egomat info -- shot.png
 egomat formats                # see which backends you have
+egomat formats --from jpg --to avif   # check one exact conversion
 egomat doctor                 # check the setup, with suggested fixes
 ```
 

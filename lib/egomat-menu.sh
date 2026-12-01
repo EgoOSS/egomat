@@ -12,7 +12,7 @@ Usage:
   $EGOMAT_NAME optimize [options] FILE...
   $EGOMAT_NAME resize GEOMETRY [options] FILE...
   $EGOMAT_NAME info FILE...
-  $EGOMAT_NAME formats
+  $EGOMAT_NAME formats [--from FMT --to FMT]
   $EGOMAT_NAME doctor
   $EGOMAT_NAME assistant [FILE...]
   $EGOMAT_NAME menu ACTION [PARAM] FILE...
@@ -149,7 +149,8 @@ Usage:
 
 Options:
   -f, --format FMT     target format, required: $EGOMAT_TARGETS
-                       ("jpeg" means jpg, "tif" means tiff; a leading dot
+                       ("jpeg", "jpe", and "jfif" mean jpg,
+                       "tif" means tiff; a leading dot
                        such as ".webp" is accepted)
   -q, --quality N      quality 1-100 for lossy formats
                        (ImageMagick defaults: jpg 88, webp 82, avif 60,
@@ -193,7 +194,9 @@ Options:
                        failure, and all failures are reported at the end
       --no-progress    do not draw the one-line progress display
       --quiet          print only errors
-      --verbose        print backend decisions and errors
+      --verbose        print backend decisions and errors (the backend
+                       used for each file, and why the others failed or
+                       were skipped)
   -h, --help           show this help and exit
 
 Behaviour:
@@ -214,11 +217,28 @@ Behaviour:
   the batch by default: the remaining inputs are attempted and all
   failures appear in the summary. --fail-fast stops after the first
   failure and reports how many inputs were left unprocessed; skipped
-  inputs are not failures. With --recursive,
+  inputs are not failures.
+  Every input is identified by its contents before its name is trusted:
+  when the two disagree, a warning names both and the contents decide
+  how the file is read. An input that nothing here can open is reported
+  as not a readable image, counted as a failure, and not handed to any
+  backend.
+  With --recursive,
   a directory argument is an error without the flag; with it, nested
   images are converted and skipped non-images are reported in the final
-  summary as skipped inputs, never as failures. Use "--" before
+  summary as skipped inputs, never as failures. Without --verbose the
+  messages stay short and non-technical; --verbose adds the backend that
+  handled each file and the reason behind every backend that failed or was
+  skipped. Use "--" before
   file names that begin with a dash.
+  Before the first file is touched, the requested target is checked
+  against the backends installed here (the same codec probe as
+  "formats"); when none of them can write it, the batch is refused
+  before it starts with exit code 4 (missing dependency) and one
+  message, instead of the same failure repeated for every input. The
+  check applies to --dry-run as well, so no plan is printed for a job
+  that could not run, and under --verbose each checked backend is named
+  with the reason it cannot write the target.
 
 Examples:
   $EGOMAT_NAME convert -f webp photo.jpg
@@ -303,6 +323,10 @@ Behaviour:
   savings, and the elapsed time.
   A failure does not stop the batch by default; --fail-fast stops after
   the first failure and reports how many inputs were left unprocessed.
+  Every input is identified by its contents before its name is trusted:
+  when the two disagree, a warning names both and the optimization pass
+  follows the contents. An input that nothing here can open is reported
+  as not a readable image, counted as a failure, and not attempted.
   With --recursive, a directory argument is an
   error without the flag; with it, nested images are optimized and
   skipped non-images are reported as skipped inputs, never as failures.
@@ -374,12 +398,18 @@ Options:
                        failure, and all failures are reported at the end
       --no-progress    do not draw the one-line progress display
       --quiet          print only errors
-      --verbose        print backend decisions and errors
+      --verbose        print backend decisions and errors (the backend
+                       used for each file, and why the others failed or
+                       were skipped)
   -h, --help           show this help and exit
 
 Behaviour:
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
-  photo-resized.jpg next to the source. Use --suffix to change the name
+  photo-resized.jpg next to the source. The format written is the one
+  the contents have, not the one the name claims: a PNG called photo.jpg
+  becomes photo-resized.png, with a warning naming both when they
+  disagree, and an input that nothing here can open is reported as not
+  a readable image and counted as a failure. Use --suffix to change the name
   and --outdir to change the folder. Resizing re-encodes the image, so
   a lossy source (jpg, webp, avif) can lose a little more quality;
   --quality keeps that under control. With several input files, each
@@ -444,8 +474,12 @@ Options:
 Behaviour:
   Prints the path, format, pixel dimensions, and byte size for each
   file, and a "N file(s), SIZE total" line on standard error when more
-  than one file is listed. Files that are not readable are reported on
-  stderr and skipped; info never modifies a file. As for the other
+  than one file is listed. The format shown is read from the contents
+  of the file; a name that disagrees gets a warning naming both. Files
+  that are not readable are reported on
+  stderr and skipped; a file that nothing here can open is reported as
+  not a readable image and counted as a failure. info never modifies a
+  file. As for the other
   commands, exit status 1 means no input could be read and 3 means only
   some could. Use "--" before file names that begin with a dash. Global
   --quiet/--verbose go before the command, e.g.
@@ -465,23 +499,47 @@ EOF
 
 usage_formats() {
   cat <<EOF
-$EGOMAT_NAME formats — list installed image tools and target formats.
+$EGOMAT_NAME formats — list installed image tools and target formats,
+or check one exact conversion.
 
 Usage:
   $EGOMAT_NAME formats
+  $EGOMAT_NAME formats --from FORMAT --to FORMAT
 
 Options:
+  --from FORMAT        source format of the conversion to check
+  --to FORMAT          target format of the conversion to check
   -h, --help           show this help and exit
 
 Behaviour:
-  Lists the target formats ($EGOMAT_TARGETS) and which known
-  conversion, optimisation, and dialog tools are present on this
-  machine. This is a tool inventory, not a probe: a tool being present
-  does not guarantee it can encode every listed target. Run "optimize"
-  or "convert" to see whether a concrete job works.
+  With no options, lists the target formats ($EGOMAT_TARGETS) and which
+  known conversion, optimisation, and dialog tools are present on this
+  machine. The "Probed encoding support" table goes further than tool
+  presence: it reads ImageMagick's own coder list ("magick -list format")
+  and FFmpeg's encoder and muxer lists, so an installed tool that cannot
+  encode a target is reported as a gap for that target. The single-format
+  specialists (cwebp, avifenc, img2pdf) are their own codec, so their
+  presence is their probe. A probe is not a trial encode: run "convert"
+  with --dry-run first for a concrete job.
+
+  With --from and --to, answers one exact conversion instead: whether it
+  is possible with the tools installed here, which backend "convert"
+  would attempt first, and the fallback backends it would consider in
+  order, with the reason each one would or would not run. The report
+  mirrors the backend order of "convert" (ImageMagick, then a format
+  specialist such as cwebp or avifenc, then FFmpeg) and probes codec
+  support from the tools' own format lists rather than trusting tool
+  presence. The two options belong together;
+  --to must be one of the target formats. The exit status is 0 when at
+  least one backend could handle the conversion and 1 when none can, so
+  scripts can check a pair before starting a batch. convert runs the same
+  probe for its target before every batch and refuses up front when no
+  backend can write it.
 
 Examples:
   $EGOMAT_NAME formats
+  $EGOMAT_NAME formats --from jpg --to avif
+  $EGOMAT_NAME formats --from=png --to=webp
   $EGOMAT_NAME formats | grep -E "magick|ffmpeg"
   $EGOMAT_NAME help formats
 EOF
@@ -502,9 +560,9 @@ Behaviour:
   readers, conversion and optimisation backends, the desktop dialog
   tools, the file-manager actions and shell completions, and the install
   paths of the running copy. Every problem is printed with a "next:"
-  line suggesting what to do about it. Like "formats", this is a
-  presence check, not a codec probe: an installed tool does not
-  guarantee that every format works. The report goes to standard
+  line suggesting what to do about it. This is a presence check, not a
+  codec probe: an installed tool does not guarantee that every format
+  works ("formats --from --to" probes codecs). The report goes to standard
   output. The exit status is 0 when everything required is present
   (optional pieces may be missing; they are suggestions) and 4 when a
   required component is missing, so scripts can use doctor as a health
@@ -944,16 +1002,74 @@ cmd_assistant() {
 }
 
 # ---------------------------------------------------------------------------
-# formats — what this machine can actually do
+# formats — what this machine can actually do, or whether one exact
+# conversion is possible and which backend convert would attempt for it.
 # ---------------------------------------------------------------------------
 cmd_formats() {
   if args_have_help_flag "$@"; then
     usage_formats
     return 0
   fi
+  local from="" to=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --from)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option --from needs a value"
+        from=$2; shift 2 ;;
+      --from=*)
+        [ -n "${1#*=}" ] || die_usage "option --from needs a value"
+        from=${1#*=}; shift ;;
+      --to)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option --to needs a value"
+        to=$2; shift 2 ;;
+      --to=*)
+        [ -n "${1#*=}" ] || die_usage "option --to needs a value"
+        to=${1#*=}; shift ;;
+      -*) die_usage "formats: unknown option: $1" ;;
+      *)  die_usage "formats: unexpected argument: $1" ;;
+    esac
+  done
+
+  if [ -n "$from" ] || [ -n "$to" ]; then
+    { [ -n "$from" ] && [ -n "$to" ]; } ||
+      die_usage "formats: --from and --to belong together (they check one exact conversion)"
+    from=$(norm_format "$from")
+    to=$(norm_format "$to")
+    case $from in
+      ''|*[!a-z0-9]*)
+        die_usage "formats: invalid source format '$from' (use a name like jpg or png)" ;;
+    esac
+    if [ "${#from}" -gt 12 ]; then
+      die_usage "formats: invalid source format '$from' (use a name like jpg or png)"
+    fi
+    format_supported "$to" ||
+      die_usage "formats: unsupported target format '$to' (supported: $EGOMAT_TARGETS)"
+    rt_report_conversion "$from" "$to"
+    return $?
+  fi
+
   printf 'Target formats: %s\n\n' "$EGOMAT_TARGETS"
 
-  printf 'Conversion backends:\n'
+  printf 'Probed encoding support (from codec lists, not trial encodes):\n'
+  local t enc
+  for t in $EGOMAT_TARGETS; do
+    enc=""
+    if im_can_write "$t"; then
+      enc="ImageMagick"
+    fi
+    case $t in
+      webp) if have cwebp;   then enc="${enc:+$enc, }cwebp";   fi ;;
+      avif) if have avifenc; then enc="${enc:+$enc, }avifenc"; fi ;;
+      pdf)  if have img2pdf; then enc="${enc:+$enc, }img2pdf"; fi ;;
+    esac
+    if ffmpeg_can_write "$t"; then
+      enc="${enc:+$enc, }ffmpeg"
+    fi
+    [ -n "$enc" ] || enc="none (no backend can encode $t here)"
+    printf '  %-5s %s\n' "$t" "$enc"
+  done
+
+  printf '\nConversion backends:\n'
   _fmt_row magick          'ImageMagick 7 (recommended)'
   _fmt_row convert         'ImageMagick 6'
   _fmt_row ffmpeg          'ffmpeg'
@@ -992,8 +1108,7 @@ _fmt_row() {
 # doctor — check that this machine can run Egomat, with a suggested next
 # action for every problem. "ok" means checked and fine, "warn" a missing
 # optional piece (the run exits 0), and "FAIL" a missing required component
-# (the run exits 4). Like "formats", this is a presence check, not a codec
-# probe.
+# (the run exits 4). This is a presence check, not a codec probe.
 # ---------------------------------------------------------------------------
 _EGOMAT_DOC_FAILURES=0
 _EGOMAT_DOC_WARNINGS=0

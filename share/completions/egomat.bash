@@ -34,8 +34,11 @@ _egomat_complete() {
 
   # The previous word is an option that expects a value: complete that.
   case $prev in
-    -f|--format)
+    -f|--format|--to)
       COMPREPLY=( $(compgen -W "$formats" -- "$cur") )
+      return 0 ;;
+    --from)
+      COMPREPLY=( $(compgen -W "$formats svg svgz" -- "$cur") )
       return 0 ;;
     -l|--level)
       COMPREPLY=( $(compgen -W "$levels" -- "$cur") )
@@ -71,7 +74,7 @@ _egomat_complete() {
     case $word in
       --) end_opts=1 ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -90,6 +93,8 @@ _egomat_complete() {
         opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       info)
         opts="--recursive --files-from --files-from0 --quiet --verbose -h --help" ;;
+      formats)
+        opts="--from --to -h --help" ;;
       install)
         opts="--user --system --prefix --no-kde --no-freedesktop --no-app --no-completions --gui --no-gui -n --dry-run -h --help" ;;
       uninstall)

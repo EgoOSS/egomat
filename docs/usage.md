@@ -15,6 +15,7 @@ egomat resize 1600 -q 85 -- photo.jpg
 egomat info -- shot.png
 egomat info --recursive photos/
 egomat formats
+egomat formats --from jpg --to avif
 egomat doctor
 egomat assistant
 ```
@@ -26,6 +27,17 @@ command synopsis and option list, `egomat help COMMAND` (for example
 `egomat doctor` checks the machine itself — required utilities, readers,
 backends, dialogs, file-manager actions, and install paths — and prints a
 suggested next step for every problem it finds.
+`egomat formats --from jpg --to avif` answers one exact conversion: whether
+it is possible with the tools installed here, which backend `convert` would
+attempt first, and the fallback backends it would consider in order with the
+reason each one would or would not run. The report mirrors the backend order
+of `convert` (ImageMagick, then a format specialist such as `cwebp` or
+`avifenc`, then FFmpeg) and probes codec support from the tools' own format
+lists (ImageMagick's `magick -list format`, FFmpeg's encoder, decoder, and
+muxer lists) instead of trusting tool presence. The plain `egomat formats`
+listing does the same in its "Probed encoding support" table, so an
+installed tool that cannot encode a target shows up as a gap. A probe is not
+a trial encode: run a one-file `--dry-run` first for a concrete job.
 
 Batches of more than one file prefix each per-file message with its position
 (`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
@@ -99,9 +111,42 @@ lossless target (PNG, GIF, BMP, TIFF, ICO) is reported as having no effect
 instead of being silently ignored. Egomat tries the
 available ImageMagick, format-specific, and FFmpeg backends, whose quality
 controls are not equivalent. A target can be listed even when this machine
-lacks a backend capable of producing it. If all applicable backends fail,
+lacks a backend capable of producing it. Before a batch starts, `convert`
+checks its target against the installed backends — the same codec probe as
+`egomat formats` — and refuses the whole batch with exit code 4 and one
+clear message when none of them can write it, instead of repeating the
+failure for every input. The check applies to `--dry-run` too, so a plan is
+never printed for a job that could not run; `--verbose` names each checked
+backend and why it cannot write the target. If all applicable backends fail,
 Egomat reports an error and leaves the source and any existing output file
-unchanged.
+unchanged. Run with `--verbose` to see which backend handled each file
+(ImageMagick, a format specialist such as `cwebp`, or FFmpeg) and why every
+backend that did not produce the output failed or was skipped: the failing
+tool's own first error line, or the reason it was not tried (not installed,
+unsupported `--resize`, and so on). Without `--verbose` the messages stay
+short and non-technical.
+
+## Inputs are identified by content
+
+What a file is comes from its contents, not from its name. Every input is
+checked against the image signatures Egomat knows before any backend sees
+it, and the contents decide how the file is read: a PNG called
+`photo.jpg`, or a real JPEG called `picture.dat`, gets a warning naming
+both (`contents are png but the name says jpg: ... (treating it as png)`)
+and is processed as what it really is. `resize` writes the resized copy
+in the format the contents have, `optimize` runs the matching optimization
+passes, and `info` reports that format, so a misleading name never turns
+into a misleading output. When the name and the contents agree — including
+alias spellings such as `.jpeg` for jpg — nothing is printed.
+
+When the contents start with no signature Egomat recognizes, the readers
+get the last word: a file they can still open is processed with the name
+as a hint (ImageMagick reads many more formats than the signatures cover),
+and a file nothing here can open is reported as `not a readable image`,
+counted as a failure, and never handed to a backend. The check reads
+signatures, not pixels: a truncated JPEG with an intact header is still
+treated as a JPEG, and a decode error is reported by the backend that
+hits it.
 
 ## Directory input
 
@@ -188,6 +233,11 @@ in `egomat help`.
 A batch that converts some files and fails on others exits 3; a batch where
 nothing succeeded exits 1. Skipped inputs (non-images, `--on-conflict skip`)
 are never failures, so a run that only skipped things still exits 0.
+`egomat formats --from --to` uses 0 and 1 as its answer: 0 when the
+conversion is possible on this machine, 1 when no installed backend can do
+it, so scripts can check a pair before starting a batch. `convert` exits 4
+before the batch starts when no installed backend can write the requested
+target.
 
 ## Resize
 
@@ -208,4 +258,5 @@ writing. Geometry examples include:
 
 ImageMagick accepts its full geometry syntax. The FFmpeg fallback translates
 numeric width and height and `!`; modifiers such as `>`, `<`, `^`, and `%` may
-not be honored by that backend.
+not be honored by that backend. Resize uses the same backend order as
+`convert` and the same `--verbose` backend report.

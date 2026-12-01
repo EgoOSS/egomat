@@ -45,7 +45,8 @@ _egomat() {
 
   # The previous word is an option that expects a value: complete that.
   case ${words[CURRENT-1]} in
-    -f|--format) _values 'format' $formats; return ;;
+    -f|--format|--to) _values 'format' $formats; return ;;
+    --from) _values 'format' $formats svg svgz; return ;;
     -l|--level)  _values 'level' $levels; return ;;
     --on-conflict) _values 'conflict policy' $conflicts; return ;;
     -o|--outdir|--output-dir|--prefix) _files -/; return ;;
@@ -64,7 +65,7 @@ _egomat() {
     case $word in
       --) end_opts=1 ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -92,6 +93,8 @@ _egomat() {
       info)
         opts=(--recursive --files-from --files-from0 --quiet --verbose
               -h --help) ;;
+      formats)
+        opts=(--from --to -h --help) ;;
       install)
         opts=(--user --system --prefix --no-kde --no-freedesktop --no-app
               --no-completions --gui --no-gui -n --dry-run -h --help) ;;

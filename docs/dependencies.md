@@ -17,7 +17,11 @@ Go 1.23+ to build and the [Fyne](https://fyne.io) toolkit, which is fetched by
 | Optimize JPEG, WebP, GIF, SVG | `jpegoptim`, `jpegtran`, `dwebp`/`cwebp`, `webpmux`, `gifsicle`, `svgo` |
 | Desktop dialogs | `kdialog` (KDE) or `zenity` (GTK) |
 
-The `assistant` command needs `kdialog` or `zenity`. The `formats` report is a
-tool inventory, not a probe of every codec and source/target combination.
+The `assistant` command needs `kdialog` or `zenity`. The `formats` report
+probes codec support from the tools' own capability lists (ImageMagick's
+coder list and FFmpeg's encoder/muxer lists) rather than treating tool
+presence as proof that every listed target works, and
+`egomat formats --from jpg --to avif` narrows it to one exact conversion.
+A probe is not a trial encode.
 `egomat doctor` checks what is present and suggests what to install for every
 problem it finds.

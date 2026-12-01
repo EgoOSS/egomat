@@ -131,6 +131,10 @@ for image in "${images[@]}"; do
   check "sample $i is readable" image_info "$staged"
 done
 
+# The capability query agrees that the real samples' conversion works here.
+check "formats reports jpg -> png possible for the samples" \
+  egomat formats --from jpg --to png
+
 # Convert every real photo to a resized PNG. Names deliberately include spaces
 # and a leading dash; the source samples themselves are never modified.
 for i in "${!work_images[@]}"; do
@@ -141,6 +145,12 @@ for i in "${!work_images[@]}"; do
   check "PNG sample $((i + 1)) is readable and within 800px" valid_resized_png "$dest"
   check "conversion left sample $((i + 1)) unchanged" cmp -s "$source" "${snapshots[$i]}"
 done
+
+# --verbose names the backend that handled a real conversion.
+mkdir -p -- "$TMP/converted/verbose"
+check "verbose conversion names the backend for a real photo" bash -c \
+  "bash '$EGOMAT' convert --verbose -f png -o '$TMP/converted/verbose' -- '${work_images[0]}' 2>&1 | \
+   grep -q 'egomat: .*backend: '"
 
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.

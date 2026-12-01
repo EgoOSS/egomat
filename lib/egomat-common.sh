@@ -529,12 +529,126 @@ conflict_ask() {
 EGOMAT_INPUT_FILES=()
 EGOMAT_IMAGE_EXTS="png jpg jpeg jpe jfif webp avif gif bmp tif tiff ico svg svgz"
 
-# True when a file name looks like an image Egomat can read.
-is_image_name() {
+# True when a format name is one of the image formats Egomat reads.
+is_image_format() {
   case " $EGOMAT_IMAGE_EXTS " in
-    *" $(file_ext "$1") "*) return 0 ;;
+    *" $1 "*) return 0 ;;
   esac
   return 1
+}
+
+# True when a file name looks like an image Egomat can read.
+is_image_name() {
+  is_image_format "$(file_ext "$1")"
+}
+
+# ---------------------------------------------------------------------------
+# Content detection. A file name says what somebody called the file; the
+# contents say what it is. Inputs are identified from their contents and the
+# name is only a hint: when the two disagree the contents win and a warning
+# says so, and when nothing here can open the file at all it is reported as
+# not a readable image before any backend is tried on it.
+# ---------------------------------------------------------------------------
+
+# Assign the image format read from the contents of $2 to $1 — one of
+# png, jpg, webp, avif, gif, bmp, tiff, ico, pdf, or svg — or an empty
+# string when the contents start with no signature this covers. Only the
+# first bytes are read (plus, for SVG, the text before the root element);
+# the name is never consulted, so a text file called "photo.jpg" is not
+# sniffed as a jpg.
+img_format_to() {
+  local _var=$1 _p=$2 _safe _hex _txt _s _bom _n=0
+  local _q='?>' _d='-->' _svg_re='<svg([[:space:]>]|$)'
+  printf -v "$_var" '%s' ''
+  [ -f "$_p" ] || return 1
+  safe_path_to _safe "$_p"
+  _hex=$(head -c 16 -- "$_safe" 2>/dev/null | od -An -v -tx1 | LC_ALL=C tr -d ' \n')
+  case $_hex in
+    89504e470d0a1a0a*)              printf -v "$_var" png;  return 0 ;;
+    ffd8ff*)                        printf -v "$_var" jpg;  return 0 ;;
+    47494638*)                      printf -v "$_var" gif;  return 0 ;;
+    424d*)                          printf -v "$_var" bmp;  return 0 ;;
+    52494646????????57454250*)     printf -v "$_var" webp; return 0 ;;
+    00000100*)                      printf -v "$_var" ico;  return 0 ;;
+    49492a00*|49492b00*|4d4d002a*|4d4d002b*)
+                                    printf -v "$_var" tiff; return 0 ;;
+    25504446*)                      printf -v "$_var" pdf;  return 0 ;;
+    ????????6674797061766966*|????????6674797061766973*)
+                                    printf -v "$_var" avif; return 0 ;;
+  esac
+  # SVG has no magic bytes: it is text, and its root element says what it
+  # is. NUL bytes are stripped before bash can see the text, so a binary
+  # file cannot trip the shell's null-byte handling.
+  _txt=$(head -c 1024 -- "$_safe" 2>/dev/null | LC_ALL=C tr -d '\000')
+  _s=$_txt
+  _bom=$'\xef\xbb\xbf'
+  case $_s in "$_bom"*) _s=${_s#"$_bom"} ;; esac
+  # Skip white space and the prolog (XML declaration, comments, doctype)
+  # until the root element is at the front. XML is case-sensitive, so only
+  # a lowercase <svg root counts.
+  while [ "$_n" -lt 8 ]; do
+    case $_s in
+      [[:space:]]*)
+        _s=${_s#?}
+        continue
+        ;;
+    esac
+    case $_s in
+      \<\?xml*)    _s=${_s#*"$_q"} ;;
+      \<!--*)      _s=${_s#*"$_d"} ;;
+      \<!DOCTYPE*) _s=${_s#*'>'} ;;
+      *) break ;;
+    esac
+    _n=$((_n + 1))
+  done
+  if [[ $_s =~ $_svg_re ]]; then
+    printf -v "$_var" svg
+    return 0
+  fi
+  return 1
+}
+
+# The format Egomat treats the input as: the format read from the contents,
+# or the normalized name extension when the contents carry no signature
+# img_format_to covers but a reader here can still open the file.
+EGOMAT_INPUT_FORMAT=""
+
+# Examine one input before it is processed. Assigns the format to $1 (and
+# to EGOMAT_INPUT_FORMAT for the per-file handlers) and returns 0 when a
+# backend may work on the file. Warns when the contents disagree with the
+# name. Returns 1 when the input is not a regular file (the caller reports
+# it) and 2 when nothing here can open it (reported here as not a readable
+# image).
+check_input_to() {
+  local _var=$1 _p=$2 _fmt="" _extfmt=""
+  printf -v "$_var" '%s' ''
+  EGOMAT_INPUT_FORMAT=""
+  [ -f "$_p" ] || return 1
+  img_format_to _fmt "$_p"
+  _extfmt=$(norm_format "$(file_ext "$_p")")
+  if [ -n "$_fmt" ]; then
+    if [ -n "$_extfmt" ] && [ "$_extfmt" != "$_fmt" ]; then
+      log_warn "contents are $_fmt but the name says $_extfmt: $_p (treating it as $_fmt)"
+    fi
+    EGOMAT_INPUT_FORMAT=$_fmt
+    printf -v "$_var" '%s' "$_fmt"
+    return 0
+  fi
+  # The contents start with no signature this covers. A reader here may
+  # still open the file (ImageMagick reads many more formats than the ones
+  # above), and for those the name carries the last hint the reader needs.
+  if [ ! -r "$_p" ]; then
+    log_warn "cannot read: $_p"
+    return 2
+  fi
+  if image_readable "$_p"; then
+    log_verbose "no image signature matched: $_p (readers can still open it)"
+    EGOMAT_INPUT_FORMAT=$_extfmt
+    printf -v "$_var" '%s' "$_extfmt"
+    return 0
+  fi
+  log_warn "not a readable image: $_p"
+  return 2
 }
 
 # ---------------------------------------------------------------------------
