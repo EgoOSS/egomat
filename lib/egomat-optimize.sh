@@ -836,7 +836,7 @@ cmd_optimize() {
     die_usage "optimize: --level must be one of: light, balanced, aggressive"
   [ ${#files[@]} -gt 0 ] || die_usage "optimize: no input files"
   if [ -n "$OPT_SUFFIX" ]; then
-    suffix_is_safe "$OPT_SUFFIX" || die_usage "optimize: --suffix must not contain '/'"
+    suffix_is_safe "$OPT_SUFFIX" || die_usage "optimize: --suffix must not contain '/' or control characters"
   fi
   if [ "$OPT_CONFLICT" = ask ] && ! conflict_ask_available; then
     die_usage "optimize: --on-conflict ask needs an interactive session (a terminal or desktop dialogs); use rename, skip, or overwrite"

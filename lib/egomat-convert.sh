@@ -377,7 +377,8 @@ rt_try_ffmpeg() {
     webp) a+=(-c:v libwebp -quality "${OPT_QUALITY:-82}") ;;
     avif)
       if [ -n "${OPT_QUALITY-}" ]; then
-        crf=$((63 - (OPT_QUALITY * 63 / 100)))
+        q=$((10#$OPT_QUALITY))
+        crf=$((63 - (q * 63 / 100)))
         [ "$crf" -lt 0 ] && crf=0
         [ "$crf" -gt 63 ] && crf=63
       else
@@ -1025,7 +1026,7 @@ cmd_convert() {
     check_geometry "$OPT_RESIZE" || die_usage "convert: invalid size '$OPT_RESIZE'"
   fi
   if [ -n "$OPT_SUFFIX" ]; then
-    suffix_is_safe "$OPT_SUFFIX" || die_usage "convert: --suffix must not contain '/'"
+    suffix_is_safe "$OPT_SUFFIX" || die_usage "convert: --suffix must not contain '/' or control characters"
   fi
   if [ -n "$OPT_QUALITY" ]; then
     case $OPT_QUALITY in
@@ -1174,7 +1175,7 @@ cmd_resize() {
   done
   [ ${#files[@]} -gt 0 ] || die_usage "resize: no input files"
   [ -z "$suffix" ] || suffix_is_safe "$suffix" ||
-    die_usage "resize: --suffix must not contain '/'"
+    die_usage "resize: --suffix must not contain '/' or control characters"
   if [ -n "$quality" ]; then
     case $quality in
       *[!0-9]*|'')  die_usage "resize: quality must be a number between 1 and 100" ;;

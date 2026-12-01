@@ -100,7 +100,7 @@ run_git() {
     --no-pager
   )
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-    command sudo -H -u "$SUDO_USER" git -C "$ROOT" "${git_safe[@]}" "$@"
+    command sudo -H -u "$SUDO_USER" -- git -C "$ROOT" "${git_safe[@]}" "$@"
   else
     git -C "$ROOT" "${git_safe[@]}" "$@"
   fi

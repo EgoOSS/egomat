@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -403,16 +404,56 @@ func TestRunJobCancelEscalatesForDescendantHoldingOutput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("finding descendant process: %v", err)
 		}
-		if err := proc.Signal(syscall.Signal(0)); err == nil {
+		// cmd.Wait() can return as soon as the descendant closes its pipes,
+		// microseconds before the kernel finishes tearing down /proc/<pid>.
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for {
+			if err := proc.Signal(syscall.Signal(0)); err != nil {
+				break
+			}
 			if stat, readErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")); readErr == nil {
 				fields := strings.Fields(string(stat[strings.LastIndex(string(stat), ")")+1:]))
 				if len(fields) > 0 && fields[0] == "Z" {
-					return
+					break
 				}
 			}
-			t.Errorf("descendant process %d survived cancellation", pid)
+			if time.Now().After(deadline) {
+				t.Errorf("descendant process %d survived cancellation", pid)
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("runJob() hung after a descendant ignored SIGTERM and kept output open")
+	}
+}
+
+func TestRunJobSerializesEmitAndDisablesProgress(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-egomat")
+	content := "#!/usr/bin/env bash\n" +
+		"echo \"progress=$EGOMAT_PROGRESS\"\n" +
+		"echo \"ui=$EGOMAT_UI\"\n" +
+		"for i in $(seq 1 50); do echo \"out-$i\"; echo \"err-$i\" >&2; done\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("EGOMAT_PROGRESS", "on")
+	var got []string
+	j := &job{action: "convert", files: []string{"/tmp/a.png"}, format: "webp"}
+	if err := runJob(context.Background(), script, j, func(line string) {
+		got = append(got, line)
+	}); err != nil {
+		t.Fatalf("runJob() error = %v", err)
+	}
+	if !slices.Contains(got, "progress=off") {
+		t.Errorf("expected EGOMAT_PROGRESS=off in child env, got %v", got[:min(5, len(got))])
+	}
+	if !slices.Contains(got, "ui=none") {
+		t.Errorf("expected EGOMAT_UI=none in child env, got %v", got[:min(5, len(got))])
+	}
+	if len(got) != 102 {
+		t.Errorf("got %d lines, want 102", len(got))
 	}
 }

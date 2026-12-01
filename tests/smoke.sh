@@ -1650,6 +1650,12 @@ check "interrupted batch exits 130" bash -c "
   wait \$pid
   [ \$? -eq 130 ]"
 
+# Non-numeric EGOMAT_DRY_RUN / EGOMAT_FAIL_FAST from caller environment must
+# be normalized to 0 instead of triggering bash integer-expression errors.
+check "non-numeric EGOMAT_DRY_RUN and EGOMAT_FAIL_FAST do not break info" bash -c \
+  "out=\$(EGOMAT_DRY_RUN=abc EGOMAT_FAIL_FAST=yes '$EGOMAT' info '$ec/good.png' 2>&1) &&
+   case \$out in *'integer expression expected'*) false ;; esac"
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "all $checks checks passed"

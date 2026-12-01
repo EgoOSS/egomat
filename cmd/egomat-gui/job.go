@@ -347,7 +347,9 @@ func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	// EGOMAT_UI=none: the window owns all user interaction, so the child
 	// must never open its own (dialog) prompts or summary popups.
-	cmd.Env = append(os.Environ(), "NO_COLOR=1", "EGOMAT_UI=none")
+	// EGOMAT_PROGRESS=off: keep ANSI progress redraws out of the GUI log
+	// even if the caller exported EGOMAT_PROGRESS=on.
+	cmd.Env = append(os.Environ(), "NO_COLOR=1", "EGOMAT_UI=none", "EGOMAT_PROGRESS=off")
 	// Put egomat and its image backends in their own process group so
 	// cancellation sends SIGTERM to the entire group, letting egomat's trap
 	// remove temporary files and stopping orphaned encoders.
@@ -383,8 +385,17 @@ func runJob(ctx context.Context, bin string, j *job, emit func(string)) error {
 	}
 	cmd.WaitDelay = 3 * time.Second
 
-	stdout := &lineWriter{emit: emit}
-	stderr := &lineWriter{emit: emit}
+	var emitMu sync.Mutex
+	safeEmit := func(line string) {
+		if emit == nil {
+			return
+		}
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		emit(line)
+	}
+	stdout := &lineWriter{emit: safeEmit}
+	stderr := &lineWriter{emit: safeEmit}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
