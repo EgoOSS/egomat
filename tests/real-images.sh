@@ -152,6 +152,14 @@ check "verbose conversion names the backend for a real photo" bash -c \
   "bash '$EGOMAT' convert --verbose -f png -o '$TMP/converted/verbose' -- '${work_images[0]}' 2>&1 | \
    grep -q 'egomat: .*backend: '"
 
+# info reports the properties the readers expose for a real photo.
+check "info reports properties for a real photo" bash -c \
+  "bash '$EGOMAT' info '${work_images[0]}' >'$TMP/info.txt' &&
+   grep -q 'pixels .*: ' '$TMP/info.txt' &&
+   grep -q 'megapixels .*: ' '$TMP/info.txt' &&
+   grep -q 'color space .*: ' '$TMP/info.txt' &&
+   grep -q 'bit depth .*: ' '$TMP/info.txt'"
+
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.
 avif_rw=0

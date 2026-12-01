@@ -129,14 +129,14 @@ egomat_batch_exit() {
 # Dry-run mode. Commands that write files accept --dry-run and print their
 # plan instead; nothing is created, replaced, or removed.
 # ---------------------------------------------------------------------------
-EGOMAT_DRY_RUN=${EGOMAT_DRY_RUN:-0}
+case ${EGOMAT_DRY_RUN:-0} in 1) EGOMAT_DRY_RUN=1 ;; *) EGOMAT_DRY_RUN=0 ;; esac
 
 # ---------------------------------------------------------------------------
 # Fail-fast mode. A batch normally attempts every input and reports all
 # failures in the final summary. With --fail-fast, the first per-file failure
 # stops the batch. Skipped inputs and successful no-ops are not failures.
 # ---------------------------------------------------------------------------
-EGOMAT_FAIL_FAST=${EGOMAT_FAIL_FAST:-0}
+case ${EGOMAT_FAIL_FAST:-0} in 1) EGOMAT_FAIL_FAST=1 ;; *) EGOMAT_FAIL_FAST=0 ;; esac
 
 # Call right after a per-file handler records a failure. Returns true when the
 # batch should stop, and says how many inputs will be left unprocessed.
@@ -269,8 +269,8 @@ egomat_rm_scratch() {
   [ "$d" != / ] || return 0
   [ -L "$d" ] && return 0
   [ -d "$d" ] || return 0
-  case $d in
-    */egomat-work.*) ;;
+  case ${d##*/} in
+    egomat-work.*) ;;
     *) return 0 ;;
   esac
   rm -rf -- "$d"

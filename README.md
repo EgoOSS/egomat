@@ -30,7 +30,7 @@ file manager. Egomat is plain Bash (no build step) and delegates the actual
 image work to the tools you already have (ImageMagick, FFmpeg, `cwebp`,
 `jpegoptim`, and friends), so it never overwrites your originals by accident.
 An optional Go companion, `egomat-gui`, adds a small window and system-tray app
-on top of the same commands.
+on top of the same commands. It is maintained in its own repository.
 
 ## Features
 
@@ -38,7 +38,9 @@ on top of the same commands.
   refusing up front when this machine has no backend for the target.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
-- **Inspect** any image with `egomat info`.
+- **Inspect** any image with `egomat info`: format, dimensions, megapixels,
+  aspect ratio, color space, bit depth, alpha, orientation, frames, and
+  size, as far as the installed readers can see.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear

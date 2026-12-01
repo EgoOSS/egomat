@@ -25,7 +25,6 @@ lib/egomat-ui.sh        dialog helpers
 lib/egomat-convert.sh   conversion and resize engine
 lib/egomat-optimize.sh  optimization engine
 lib/egomat-menu.sh      assistant, usage, and the formats report
-cmd/egomat-gui/         optional Go window and tray app
 share/                  desktop, file-manager, and shell-completion templates
 docs/                   user guides (this folder)
 install.sh              installer
@@ -34,6 +33,9 @@ uninstall.sh            uninstaller
 tests/smoke.sh          end-to-end smoke script
 tests/real-images.sh    real-photo conversion and optimization checks
 ```
+
+The optional Go window and tray app lives in the separate `egomat-gui`
+repository.
 
 Run scripts with `bash <script>` if the checkout does not carry executable
 bits.

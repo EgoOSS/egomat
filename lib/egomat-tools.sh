@@ -35,43 +35,207 @@ im() {
   fi
 }
 
-# Assign "WIDTH HEIGHT" for an image into variable $1, or empty when unreadable.
-# Avoids spawning a subshell for im_safe_source when called via img_dims_to.
-img_dims_to() {
-  local _var=$1 f=$2 m out="" im_src
-  safe_path_to f "$f"
-  im_safe_source "$f"
-  im_src=$EGOMAT_IM_SOURCE
-  if m=$(detect_magick); then
-    if [ "$m" = magick ]; then
-      out=$(magick identify -quiet -format '%w %h\n' "$im_src" 2>/dev/null)
-    elif have identify; then
-      out=$(identify -quiet -format '%w %h\n' "$im_src" 2>/dev/null)
-    else
-      out=$(im "$im_src" -format '%w %h\n' info: 2>/dev/null)
-    fi
-    out=${out%%$'\n'*}
-  fi
-  if [ -z "$out" ] && have ffprobe; then
-    out=$(ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 \
-      -show_entries stream=width,height -of csv=p=0 "$im_src" 2>/dev/null)
-    out=${out%%$'\n'*}
-    out=${out//,/ }
-  fi
-  im_safe_cleanup
-  printf -v "$_var" '%s' "$out"
+# ---------------------------------------------------------------------------
+# Image properties (used by `egomat info`)
+# ---------------------------------------------------------------------------
+# Properties of the image most recently passed to egomat_img_props, as the
+# readers expose them. A field no reader exposes stays empty and is never
+# printed or guessed at. Values are validated reader output (numbers stay
+# numeric, names stay plain), never file-name text:
+#   EGOMAT_IMG_W / _H       pixel dimensions
+#   EGOMAT_IMG_DEPTH        bit depth
+#   EGOMAT_IMG_ALPHA        yes | no | empty (alpha channel present)
+#   EGOMAT_IMG_COLOR        color space name
+#   EGOMAT_IMG_ORIENT       orientation name, only when the file states one
+#   EGOMAT_IMG_FRAMES       frame count
+#   EGOMAT_IMG_DURATION_CS  duration in centiseconds (animated or timed media)
+#   EGOMAT_IMG_READER       which reader reported the properties
+EGOMAT_IMG_W=""
+EGOMAT_IMG_H=""
+EGOMAT_IMG_DEPTH=""
+EGOMAT_IMG_ALPHA=""
+EGOMAT_IMG_COLOR=""
+EGOMAT_IMG_ORIENT=""
+EGOMAT_IMG_FRAMES=""
+EGOMAT_IMG_DURATION_CS=""
+EGOMAT_IMG_READER=""
+
+# True for a plain non-negative integer of at most 10 digits.
+_img_num_ok() {
+  case ${1-} in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "${#1}" -le 10 ]
 }
 
-# Print "WIDTH HEIGHT" for an image, or nothing when it cannot be read.
-img_dims() {
-  local _had_wd=0 _dims=""
-  [ -n "${EGOMAT_WORKDIR-}" ] && _had_wd=1
-  img_dims_to _dims "$1"
-  if [ "$_had_wd" -eq 0 ] && [ -n "${EGOMAT_WORKDIR-}" ]; then
-    egomat_rm_scratch "$EGOMAT_WORKDIR"
-    EGOMAT_WORKDIR=""
+# True for a plain attribute name: at most 32 characters of letters,
+# digits, and .+-_, starting with a letter.
+_img_name_ok() {
+  case ${1-} in
+    ''|[!A-Za-z]*|*[!A-Za-z0-9_.+-]*) return 1 ;;
+  esac
+  [ "${#1}" -le 32 ]
+}
+
+# Fill the EGOMAT_IMG_* properties for one image file from the readers that
+# can open it: ImageMagick first (one "identify -format" pass per frame that
+# also counts frames and sums the frame delays), then ffprobe. The file is
+# read through a safe source name (see im_safe_source). Returns non-zero
+# when no reader could open it.
+egomat_img_props() {
+  local _p=$1 _out="" _m _line _n=0 _ticks=0
+  local _wh="" _a="" _chan="" _col="" _ori="" _tick="" _rest=""
+  local _w="" _h="" _z="" _alpha="" _int="" _frac=""
+  EGOMAT_IMG_W=""; EGOMAT_IMG_H=""; EGOMAT_IMG_DEPTH=""
+  EGOMAT_IMG_ALPHA=""; EGOMAT_IMG_COLOR=""; EGOMAT_IMG_ORIENT=""
+  EGOMAT_IMG_FRAMES=""; EGOMAT_IMG_DURATION_CS=""; EGOMAT_IMG_READER=""
+  safe_path_to _p "$_p"
+  im_safe_source "$_p"
+  _p=$EGOMAT_IM_SOURCE
+  if _m=$(detect_magick); then
+    if [ "$_m" = magick ]; then
+      _out=$(magick identify -quiet -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' "$_p" 2>/dev/null)
+    elif have identify; then
+      _out=$(identify -quiet -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' "$_p" 2>/dev/null)
+    else
+      _out=$(im "$_p" -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' info: 2>/dev/null)
+    fi
   fi
-  printf '%s\n' "$_dims"
+  if [ -n "$_out" ]; then
+    EGOMAT_IMG_READER="ImageMagick"
+    while IFS= read -r _line; do
+      [ -n "$_line" ] || continue
+      _n=$((_n + 1))
+      IFS='|' read -r _wh _a _chan _col _ori _tick _rest <<EOF
+$_line
+EOF
+      if [ "$_n" -eq 1 ]; then
+        read -r _w _h _z _rest <<EOF
+$_wh
+EOF
+        if _img_num_ok "$_w" && [ "$_w" -gt 0 ]; then EGOMAT_IMG_W=$_w; fi
+        if _img_num_ok "$_h" && [ "$_h" -gt 0 ]; then EGOMAT_IMG_H=$_h; fi
+        if _img_num_ok "$_z" && [ "$_z" -gt 0 ]; then EGOMAT_IMG_DEPTH=$_z; fi
+        # Alpha channel: the reader's alpha trait when it names one, else
+        # the channel map ("srgba", "graya", ... end in "a").
+        case $_a in
+          True|Blend)      _alpha=yes ;;
+          False|Undefined) _alpha=no ;;
+          *)               _alpha="" ;;
+        esac
+        case ${_chan%% *} in
+          '') ;;
+          *a) _alpha=yes ;;
+          *)  [ -n "$_alpha" ] || _alpha=no ;;
+        esac
+        EGOMAT_IMG_ALPHA=$_alpha
+        case $_col in
+          ''|Undefined) ;;
+          *) if _img_name_ok "$_col"; then EGOMAT_IMG_COLOR=$_col; fi ;;
+        esac
+        # Orientation is shown only when the file states one.
+        case $_ori in
+          ''|Undefined) ;;
+          *) if _img_name_ok "$_ori"; then EGOMAT_IMG_ORIENT=$_ori; fi ;;
+        esac
+      fi
+      if _img_num_ok "$_tick"; then
+        _ticks=$((_ticks + 10#$_tick))
+      fi
+    done <<EOF
+$_out
+EOF
+    if [ "$_n" -gt 0 ]; then
+      EGOMAT_IMG_FRAMES=$_n
+    fi
+    if [ "$_ticks" -gt 0 ]; then
+      EGOMAT_IMG_DURATION_CS=$_ticks
+    fi
+    im_safe_cleanup
+    return 0
+  fi
+  if have ffprobe; then
+    _out=$(ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 \
+      -show_entries 'stream=width,height,pix_fmt,nb_frames,duration,bits_per_raw_sample,color_space:format=duration' \
+      -of default=noprint_wrappers=1 "$_p" 2>/dev/null)
+    if [ -n "$_out" ]; then
+      EGOMAT_IMG_READER="ffprobe"
+      while IFS= read -r _line; do
+        _tick=${_line#*=}
+        case $_line in
+          width=*)
+            if _img_num_ok "$_tick" && [ "$_tick" -gt 0 ]; then EGOMAT_IMG_W=$_tick; fi ;;
+          height=*)
+            if _img_num_ok "$_tick" && [ "$_tick" -gt 0 ]; then EGOMAT_IMG_H=$_tick; fi ;;
+          pix_fmt=*) _chan=$_tick ;;
+          bits_per_raw_sample=*)
+            if _img_num_ok "$_tick" && [ "$_tick" -gt 0 ]; then EGOMAT_IMG_DEPTH=$_tick; fi ;;
+          color_space=*)
+            case $_tick in
+              unknown|unspecified|N/A) ;;
+              *) if _img_name_ok "$_tick"; then EGOMAT_IMG_COLOR=$_tick; fi ;;
+            esac ;;
+          nb_frames=*)
+            if _img_num_ok "$_tick" && [ "$_tick" -gt 0 ]; then EGOMAT_IMG_FRAMES=$_tick; fi ;;
+          duration=*)
+            # Seconds as "X.YYYYYY" become centiseconds, rounded. The
+            # stream duration is listed first and wins over the format's.
+            if [ -z "$EGOMAT_IMG_DURATION_CS" ]; then
+              _int=${_tick%%.*}
+              _frac=000
+              case $_tick in *.*) _frac=${_tick#*.} ;; esac
+              _frac=${_frac}000
+              _frac=${_frac:0:3}
+              if _img_num_ok "$_int" && _img_num_ok "$_frac"; then
+                _z=$((10#$_int * 100 + 10#${_frac:0:2}))
+                case ${_frac:2:1} in
+                  [5-9]) _z=$((_z + 1)) ;;
+                esac
+                if [ "$_z" -gt 0 ]; then EGOMAT_IMG_DURATION_CS=$_z; fi
+              fi
+            fi ;;
+        esac
+      done <<EOF
+$_out
+EOF
+      # Alpha from the pixel format: formats carrying an alpha plane.
+      case $_chan in
+        '') ;;
+        *rgba*|*argb*|*abgr*|*bgra*|*yuva*|*ya8*|*ya16*|*ya32*|*gbrap*|*ayuv*)
+          EGOMAT_IMG_ALPHA=yes ;;
+        pal8) ;;  # palette data may carry transparency; not certain
+        *) EGOMAT_IMG_ALPHA=no ;;
+      esac
+      im_safe_cleanup
+      return 0
+    fi
+  fi
+  im_safe_cleanup
+  return 1
+}
+
+# Print "S.CC" megapixels for positive integer dimensions.
+img_megapixels() {
+  local _mp100=$(( ($1 * $2 + 5000) / 10000 ))
+  printf '%d.%02d\n' "$((_mp100 / 100))" "$((_mp100 % 100))"
+}
+
+# Print the reduced WIDTH:HEIGHT aspect ratio for positive integer
+# dimensions.
+img_aspect() {
+  local _a=$1 _b=$2 _t
+  while [ "$_b" -ne 0 ]; do
+    _t=$_b
+    _b=$((_a % _b))
+    _a=$_t
+  done
+  printf '%d:%d\n' "$(( $1 / _a ))" "$(( $2 / _a ))"
+}
+
+# Print centiseconds as "S.CC s".
+img_duration_text() {
+  local _cs=$1
+  printf '%d.%02d s\n' "$((_cs / 100))" "$((_cs % 100))"
 }
 
 # ---------------------------------------------------------------------------

@@ -4,11 +4,11 @@
 
 ## Before you install
 
-The installer is a local shell script. It does not download or execute code
-from the network, modify your shell startup files, or start a service. The
-optional `--gui` build is the exception: Go may fetch modules according to
-your Go environment. Run the installer from a checkout or release archive you
-trust, and read `install.sh` first.
+The installer runs local source and does not modify your shell startup files
+or start a service. The optional `--gui` build needs a sibling `egomat-gui`
+checkout; Go may download and compile that project's module dependencies.
+Run the installer from a checkout or release archive you trust, and read
+`install.sh` first.
 
 Egomat needs Bash 4.2 or newer and the usual GNU coreutils. The command itself
 has no build step. Building the optional GUI additionally needs Go 1.23 or
@@ -81,8 +81,8 @@ Re-running the installer with the same options upgrades or repairs an
 existing install. The installed command also carries a copy of the installer,
 so `egomat install --prefix DIR` (or `egomat install --system`) can reinstall
 from the library directory; pass the options used for the original install.
-That copy does not include the Go sources, so `--gui` must be rebuilt from a
-source checkout, not from the installed library.
+That copy does not include the GUI sources, so run `--gui` from the Egomat
+source checkout with `egomat-gui` checked out next to it.
 
 ## Updating
 

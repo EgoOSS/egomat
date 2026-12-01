@@ -532,7 +532,7 @@ check "a name with a scripting extension is read from its content" bash -c \
   "'$EGOMAT' convert -f webp -o '$untrusted/out3' '$untrusted/payload.phps' >/dev/null 2>&1 &&
    test -s '$untrusted/out3/payload.webp'"
 check "info reads a name with a coder prefix" bash -c \
-  "'$EGOMAT' info '$untrusted/msl:photo.png' | grep -q 'pixels : 640 480'"
+  "'$EGOMAT' info '$untrusted/msl:photo.png' | grep -q 'pixels .*: 640 480'"
 
 # A symbolic link is optimized through its target: the link itself must
 # survive the run.
@@ -580,7 +580,7 @@ check "resize writes the format the contents have" bash -c \
   "'$EGOMAT' resize 100 -o '$ident/rout' '$ident/mis.jpg' >/dev/null 2>&1 &&
    test -s '$ident/rout/mis-resized.png' && ! test -e '$ident/rout/mis-resized.jpg'"
 check "info reports the format from the contents" bash -c \
-  "'$EGOMAT' info '$ident/mis.jpg' | grep -q 'format : png'"
+  "'$EGOMAT' info '$ident/mis.jpg' | grep -q 'format .*: png'"
 check "optimize warns when the name disagrees" bash -c \
   "cp -- '$ident/mis.jpg' '$ident/mis2.jpg' &&
    '$EGOMAT' optimize -l light '$ident/mis2.jpg' 2>&1 | grep -q 'contents are png'"
@@ -747,7 +747,7 @@ check "recursive walk does not follow directory symlinks" bash -c \
 # unguarded (it would expand the name itself), and the temporary link
 # used instead must resolve from a subdirectory too.
 check "info reads pixels for a bracketed name in a subdirectory" bash -c \
-  "'$EGOMAT' info '$tree/sub/with space [x].png' | grep -q 'pixels : 640 480'"
+  "'$EGOMAT' info '$tree/sub/with space [x].png' | grep -q 'pixels .*: 640 480'"
 check "convert handles a bracketed name in a subdirectory" bash -c \
   "'$EGOMAT' convert -f webp -o '$TMP/brackets' '$tree/sub/with space [x].png' >/dev/null 2>&1 &&
    test -s '$TMP/brackets/with space [x].webp'"
@@ -1150,6 +1150,45 @@ fi
 # --- info ------------------------------------------------------------------
 check "info runs" "$EGOMAT" info "$TMP/photo.png"
 
+# --- info properties -------------------------------------------------------
+# The properties the readers expose are reported; the ones they cannot see
+# are left out instead of guessed at.
+check "info reports dimensions and megapixels" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' | grep -q 'megapixels .*: 0.31'"
+check "info reports the aspect ratio" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' | grep -q 'aspect .*: 4:3'"
+check "info reports color space and bit depth" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' >'$TMP/info-props.txt' &&
+   grep -q 'color space .*: ' '$TMP/info-props.txt' &&
+   grep -q 'bit depth .*: [1-9]' '$TMP/info-props.txt'"
+check "info reports one frame and no duration for a still image" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' >'$TMP/info-still.txt' &&
+   grep -q 'frames .*: 1' '$TMP/info-still.txt' &&
+   ! grep -q 'duration' '$TMP/info-still.txt'"
+check "info reports no alpha channel for an opaque image" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' | grep -q 'alpha .*: no'"
+"$IM" -size 32x32 xc:none "$TMP/info-alpha.png"
+check "info reports an alpha channel" bash -c \
+  "'$EGOMAT' info '$TMP/info-alpha.png' | grep -q 'alpha .*: yes'"
+"$IM" -delay 50 xc:red -delay 100 xc:blue -delay 25 xc:green \
+  -loop 0 "$TMP/info-multi.gif"
+check "info reports the frame count of an animation" bash -c \
+  "'$EGOMAT' info '$TMP/info-multi.gif' | grep -q 'frames .*: 3'"
+check "info reports the duration of an animation" bash -c \
+  "'$EGOMAT' info '$TMP/info-multi.gif' | grep -q 'duration .*: 1.75 s'"
+# A minimal hand-written EXIF orientation tag (6 = RightTop), so the
+# fixture does not depend on an EXIF-capable writer.
+{
+  printf '\377\330'
+  printf '\377\341\000\042'
+  printf 'Exif\000\000II\052\000\010\000\000\000\001\000\022\001\003\000\001\000\000\000\006\000\000\000\000\000\000\000'
+  tail -c +3 "$TMP/photo.jpg"
+} >"$TMP/info-oriented.jpg"
+check "info reports the orientation the file states" bash -c \
+  "'$EGOMAT' info '$TMP/info-oriented.jpg' | grep -q 'orientation .*: RightTop'"
+check "info omits orientation the file does not state" bash -c \
+  "! '$EGOMAT' info '$TMP/photo.png' | grep -q 'orientation'"
+
 # --- info directories and totals --------------------------------------------
 check "info accepts --recursive" bash -c \
   "'$EGOMAT' info --recursive '$tree' | grep -q 'a.png'"
@@ -1264,7 +1303,7 @@ check "a name starting with + converts safely" bash -c \
    test -s '$hard/plusout/+plus.webp'"
 check "a name containing %d reads itself, not a0" bash -c \
   "cd '$hard' && '$EGOMAT' convert -f webp -o '$hard/pctout' -- 'a%d.png' >/dev/null 2>&1 &&
-   '$EGOMAT' info '$hard/pctout/a%d.webp' | grep -q 'pixels : 640 480'"
+   '$EGOMAT' info '$hard/pctout/a%d.webp' | grep -q 'pixels .*: 640 480'"
 check "output directory containing % converts cleanly" bash -c \
   "'$EGOMAT' convert -f webp -o '$hard/100%dir' '$TMP/photo.png' >/dev/null 2>&1 &&
    test -s '$hard/100%dir/photo.webp'"
@@ -1282,7 +1321,7 @@ check "info prints single-line dimensions for multi-frame GIF" bash -c \
 check "info on symlink reports target byte size" bash -c \
   "ln -sf '$TMP/photo.png' '$hard/link.png' &&
    target_sz=\$(stat -c %s '$TMP/photo.png') &&
-   '$EGOMAT' info '$hard/link.png' | grep -q \"size   : \$target_sz \""
+   '$EGOMAT' info '$hard/link.png' | grep -q \"size .*: \$target_sz \""
 check "info refuses unknown options" bash -c \
   "! '$EGOMAT' info --bogus '$TMP/photo.png' >/dev/null 2>&1 &&
    ! '$EGOMAT' info -r '$TMP/photo.png' >/dev/null 2>&1"
@@ -1610,6 +1649,12 @@ check "interrupted batch exits 130" bash -c "
   kill -INT -- -\$pid 2>/dev/null
   wait \$pid
   [ \$? -eq 130 ]"
+
+# Non-numeric EGOMAT_DRY_RUN / EGOMAT_FAIL_FAST from caller environment must
+# be normalized to 0 instead of triggering bash integer-expression errors.
+check "non-numeric EGOMAT_DRY_RUN and EGOMAT_FAIL_FAST do not break info" bash -c \
+  "out=\$(EGOMAT_DRY_RUN=abc EGOMAT_FAIL_FAST=yes '$EGOMAT' info '$ec/good.png' 2>&1) &&
+   case \$out in *'integer expression expected'*) false ;; esac"
 
 echo
 if [ "$fails" -eq 0 ]; then

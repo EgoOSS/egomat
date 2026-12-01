@@ -377,7 +377,8 @@ rt_try_ffmpeg() {
     webp) a+=(-c:v libwebp -quality "${OPT_QUALITY:-82}") ;;
     avif)
       if [ -n "${OPT_QUALITY-}" ]; then
-        crf=$((63 - (OPT_QUALITY * 63 / 100)))
+        q=$((10#$OPT_QUALITY))
+        crf=$((63 - (q * 63 / 100)))
         [ "$crf" -lt 0 ] && crf=0
         [ "$crf" -gt 63 ] && crf=63
       else
@@ -1025,7 +1026,7 @@ cmd_convert() {
     check_geometry "$OPT_RESIZE" || die_usage "convert: invalid size '$OPT_RESIZE'"
   fi
   if [ -n "$OPT_SUFFIX" ]; then
-    suffix_is_safe "$OPT_SUFFIX" || die_usage "convert: --suffix must not contain '/'"
+    suffix_is_safe "$OPT_SUFFIX" || die_usage "convert: --suffix must not contain '/' or control characters"
   fi
   if [ -n "$OPT_QUALITY" ]; then
     case $OPT_QUALITY in
@@ -1174,7 +1175,7 @@ cmd_resize() {
   done
   [ ${#files[@]} -gt 0 ] || die_usage "resize: no input files"
   [ -z "$suffix" ] || suffix_is_safe "$suffix" ||
-    die_usage "resize: --suffix must not contain '/'"
+    die_usage "resize: --suffix must not contain '/' or control characters"
   if [ -n "$quality" ]; then
     case $quality in
       *[!0-9]*|'')  die_usage "resize: quality must be a number between 1 and 100" ;;
@@ -1292,9 +1293,10 @@ cmd_info() {
   done
   [ ${#files[@]} -gt 0 ] || die_usage "info: no input files"
   expand_inputs info "${files[@]}"
-  # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
+  # egomat_img_props may need a wildcard-free IM source name (see
+  # im_safe_source).
   egomat_install_temp_traps
-  local f dims fmt sz count=0 total=0 ok=0 failed=0 in_format irc
+  local f fmt sz count=0 total=0 ok=0 failed=0 in_format irc
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       log_warn "not a readable file: $f"
@@ -1311,13 +1313,39 @@ cmd_info() {
       failed=$((failed + 1))
       continue
     fi
-    img_dims_to dims "$f"
+    egomat_img_props "$f"
+    [ -n "$EGOMAT_IMG_READER" ] &&
+      log_verbose "properties read by $EGOMAT_IMG_READER"
     fmt=$in_format
     sz=$(fsize "$f")
     printf '%s\n' "$(sanitize_display "$f")"
-    printf '  format : %s\n' "$(sanitize_display "${fmt:-unknown}")"
-    printf '  pixels : %s\n' "$(sanitize_display "${dims:-unknown}")"
-    printf '  size   : %s (%s)\n' "$sz" "$(human "$sz")"
+    printf '  %-11s : %s\n' format "$(sanitize_display "${fmt:-unknown}")"
+    if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+      printf '  %-11s : %s\n' pixels "$EGOMAT_IMG_W $EGOMAT_IMG_H"
+      printf '  %-11s : %s\n' megapixels \
+        "$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+      printf '  %-11s : %s\n' aspect \
+        "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+    else
+      printf '  %-11s : %s\n' pixels unknown
+    fi
+    # A property no reader exposes is left out, never guessed at.
+    [ -n "$EGOMAT_IMG_COLOR" ] &&
+      printf '  %-11s : %s\n' "color space" \
+        "$(sanitize_display "$EGOMAT_IMG_COLOR")"
+    [ -n "$EGOMAT_IMG_DEPTH" ] &&
+      printf '  %-11s : %s\n' "bit depth" "$EGOMAT_IMG_DEPTH"
+    [ -n "$EGOMAT_IMG_ALPHA" ] &&
+      printf '  %-11s : %s\n' alpha "$EGOMAT_IMG_ALPHA"
+    [ -n "$EGOMAT_IMG_ORIENT" ] &&
+      printf '  %-11s : %s\n' orientation \
+        "$(sanitize_display "$EGOMAT_IMG_ORIENT")"
+    [ -n "$EGOMAT_IMG_FRAMES" ] &&
+      printf '  %-11s : %s\n' frames "$EGOMAT_IMG_FRAMES"
+    [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
+      printf '  %-11s : %s\n' duration \
+        "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
+    printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     count=$((count + 1))
     ok=$((ok + 1))
     total=$((total + sz))

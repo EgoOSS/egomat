@@ -17,7 +17,7 @@ _egomat() {
     'convert:convert images to a different format'
     'optimize:shrink images in place or into new files'
     'resize:resize images into new files'
-    'info:show image information'
+    'info:show image properties'
     'formats:list installed image tools and target formats'
     'doctor:check this machine and suggest fixes'
     'assistant:interactive wizard for file-manager use'
