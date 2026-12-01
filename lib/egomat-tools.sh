@@ -169,6 +169,14 @@ im_format_list() {
   _EGOMAT_IM_FORMATS=$(im -list format 2>/dev/null)
 }
 
+# True when the coder list could be read at all. A missing list is not
+# proof that a coder is absent, so callers treat it as unknown instead of
+# refusing a format that might work.
+im_format_list_ok() {
+  im_format_list
+  [ -n "$_EGOMAT_IM_FORMATS" ]
+}
+
 # Assign to $1 the ImageMagick coder mode ("rw-") of egomat format $2, or
 # an empty string when ImageMagick does not list that coder. A file name
 # never reaches ImageMagick here; only a known format name does. Locals are
@@ -267,6 +275,16 @@ ff_has() {
     *" $want "*) return 0 ;;
   esac
   return 1
+}
+
+# True when FFmpeg's encoder and muxer lists could be read at all; the
+# same contract as im_format_list_ok. ffmpeg_can_write answers "no" both
+# when an encoder is missing and when the listing itself failed, and only
+# the first is proof that the target cannot be written.
+ffmpeg_lists_ok() {
+  _ff_fill encoder || return 1
+  _ff_fill muxer || return 1
+  [ -n "$_EGOMAT_FF_ENC" ] && [ -n "$_EGOMAT_FF_MUX" ]
 }
 
 # True when FFmpeg's encoder and muxer lists say egomat target $1 can be

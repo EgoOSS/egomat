@@ -231,6 +231,14 @@ Behaviour:
   handled each file and the reason behind every backend that failed or was
   skipped. Use "--" before
   file names that begin with a dash.
+  Before the first file is touched, the requested target is checked
+  against the backends installed here (the same codec probe as
+  "formats"); when none of them can write it, the batch is refused
+  before it starts with exit code 4 (missing dependency) and one
+  message, instead of the same failure repeated for every input. The
+  check applies to --dry-run as well, so no plan is printed for a job
+  that could not run, and under --verbose each checked backend is named
+  with the reason it cannot write the target.
 
 Examples:
   $EGOMAT_NAME convert -f webp photo.jpg
@@ -524,7 +532,9 @@ Behaviour:
   presence. The two options belong together;
   --to must be one of the target formats. The exit status is 0 when at
   least one backend could handle the conversion and 1 when none can, so
-  scripts can check a pair before starting a batch.
+  scripts can check a pair before starting a batch. convert runs the same
+  probe for its target before every batch and refuses up front when no
+  backend can write it.
 
 Examples:
   $EGOMAT_NAME formats

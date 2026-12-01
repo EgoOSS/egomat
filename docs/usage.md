@@ -111,7 +111,13 @@ lossless target (PNG, GIF, BMP, TIFF, ICO) is reported as having no effect
 instead of being silently ignored. Egomat tries the
 available ImageMagick, format-specific, and FFmpeg backends, whose quality
 controls are not equivalent. A target can be listed even when this machine
-lacks a backend capable of producing it. If all applicable backends fail,
+lacks a backend capable of producing it. Before a batch starts, `convert`
+checks its target against the installed backends — the same codec probe as
+`egomat formats` — and refuses the whole batch with exit code 4 and one
+clear message when none of them can write it, instead of repeating the
+failure for every input. The check applies to `--dry-run` too, so a plan is
+never printed for a job that could not run; `--verbose` names each checked
+backend and why it cannot write the target. If all applicable backends fail,
 Egomat reports an error and leaves the source and any existing output file
 unchanged. Run with `--verbose` to see which backend handled each file
 (ImageMagick, a format specialist such as `cwebp`, or FFmpeg) and why every
@@ -229,7 +235,9 @@ nothing succeeded exits 1. Skipped inputs (non-images, `--on-conflict skip`)
 are never failures, so a run that only skipped things still exits 0.
 `egomat formats --from --to` uses 0 and 1 as its answer: 0 when the
 conversion is possible on this machine, 1 when no installed backend can do
-it, so scripts can check a pair before starting a batch.
+it, so scripts can check a pair before starting a batch. `convert` exits 4
+before the batch starts when no installed backend can write the requested
+target.
 
 ## Resize
 

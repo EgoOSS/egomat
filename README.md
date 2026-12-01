@@ -34,7 +34,8 @@ on top of the same commands.
 
 ## Features
 
-- **Convert** between PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and PDF.
+- **Convert** between PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, and PDF,
+  refusing up front when this machine has no backend for the target.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
 - **Inspect** any image with `egomat info`.

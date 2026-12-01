@@ -462,6 +462,91 @@ rt_convert() {
 }
 
 # ---------------------------------------------------------------------------
+# Batch preflight. Before a batch starts, convert checks that some backend
+# here could write the requested target at all; when none can, the batch is
+# refused up front with one message (exit 4, missing dependency) instead of
+# repeating the same failure for every input. The decision mirrors the
+# backend order of rt_convert (ImageMagick, then the format specialist,
+# then FFmpeg) and probes codec support the way "egomat formats" does,
+# rather than taking tool presence as proof. Restrictions that depend on
+# the source (a specialist that reads only some input formats) stay with
+# the per-file report: this answers only whether the target itself is
+# writable here.
+#
+# Returns 0 when at least one backend could write target $1 with the
+# current options (OPT_RESIZE rules out the specialists and any size FFmpeg
+# cannot express as a scale filter), 1 when none can. Under --verbose every
+# candidate backend is named with the reason it cannot do the job. A
+# capability list that cannot be read is treated as unknown, never as proof
+# that a backend is missing: the batch then starts and the real error is
+# reported per file.
+# ---------------------------------------------------------------------------
+rt_target_usable() {
+  local fmt=$1 sp im_label="" im_mode=""
+
+  # ImageMagick is first, for every target. The coder list decides, not
+  # the presence of the tool.
+  if detect_magick >/dev/null 2>&1; then
+    im_label=$(rt_im_label)
+    if ! im_format_list_ok; then
+      log_verbose "backend $im_label: cannot read its format list; assuming it can write $fmt"
+      return 0
+    fi
+    if im_can_write "$fmt"; then
+      log_verbose "backend $im_label: can write $fmt"
+      return 0
+    fi
+    im_coder_mode_to im_mode "$fmt"
+    if [ -n "$im_mode" ]; then
+      log_verbose "backend $im_label skipped: $fmt coder is read-only here"
+    else
+      log_verbose "backend $im_label skipped: no $fmt coder here"
+    fi
+  else
+    log_verbose "backend ImageMagick skipped: not installed"
+  fi
+
+  # The format specialist for the target (cwebp, avifenc, img2pdf). Their
+  # presence is their codec probe, and none of them resizes.
+  sp=$(rt_specialist_name "$fmt")
+  if [ -n "$sp" ]; then
+    if [ -n "${OPT_RESIZE-}" ]; then
+      log_verbose "backend $sp skipped: does not support --resize"
+    elif ! have "$sp"; then
+      log_verbose "backend $sp skipped: not installed"
+    else
+      log_verbose "backend $sp: can write $fmt"
+      return 0
+    fi
+  fi
+
+  # FFmpeg is the fallback, and only for the targets rt_try_ffmpeg writes.
+  if have ffmpeg; then
+    case $fmt in
+      jpg|webp|avif|gif|png)
+        if [ -n "${OPT_RESIZE-}" ] && [ -z "$(ffmpeg_scale "$OPT_RESIZE")" ]; then
+          log_verbose "backend ffmpeg skipped: cannot express size '$OPT_RESIZE' as a scale filter"
+        elif ! ffmpeg_lists_ok; then
+          log_verbose "backend ffmpeg: cannot read its encoder lists; assuming it can write $fmt"
+          return 0
+        elif ffmpeg_can_write "$fmt"; then
+          log_verbose "backend ffmpeg: can write $fmt"
+          return 0
+        else
+          log_verbose "backend ffmpeg skipped: no encoder or muxer for $fmt here"
+        fi
+        ;;
+      *)
+        log_verbose "backend ffmpeg skipped: cannot write $fmt"
+        ;;
+    esac
+  else
+    log_verbose "backend ffmpeg skipped: not installed"
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
 # formats --from/--to: report whether one exact conversion is possible with
 # the tools installed here, and which backend convert would attempt first.
 # The report mirrors the backend order and dispatch rules of rt_convert above
@@ -963,6 +1048,13 @@ cmd_convert() {
       ;;
   esac
   [ ${#files[@]} -gt 0 ] || die_usage "convert: no input files"
+  # Refuse the batch before it starts when no installed backend can write
+  # the requested target: one clear message instead of the same failure
+  # repeated for every input (optimize refuses a missing optimizer the
+  # same way).
+  if ! rt_target_usable "$OPT_FORMAT"; then
+    die_dependency "convert: no installed backend can write $OPT_FORMAT output here. Run '$EGOMAT_NAME formats' to see what is missing, or use --verbose to see why each backend was rejected."
+  fi
   expand_inputs convert "${files[@]}"
   egomat_install_temp_traps
 

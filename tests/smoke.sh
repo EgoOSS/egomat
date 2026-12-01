@@ -196,6 +196,54 @@ check "probe: the listing names targets with and without encoders" bash -c "
   printf '%s' \"\$out\" | grep -q '^  png   ImageMagick' &&
     printf '%s' \"\$out\" | grep -q '^  webp  none'"
 
+# --- batch preflight -------------------------------------------------------
+# convert refuses a target no installed backend can write before the batch
+# starts (one message, exit code 4), instead of repeating the same failure
+# for every input. The stub ImageMagick serves the same canned coder list
+# as in the probe tests: png and jpg are writable there, webp is read-only,
+# and avif is missing. The extra coreutils let a permitted batch reach its
+# dry-run plan.
+PREBIN="$TMP/prebin"
+mkdir -p -- "$PREBIN"
+for t in bash dirname tr date sed head od; do ln -s "$(command -v $t)" "$PREBIN/$t"; done
+cp "$PROBEBIN/magick" "$PREBIN/magick"
+
+check "preflight: a target with no usable backend stops the batch" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert -f webp '$TMP/photo.png' '$TMP/photo.jpg' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] &&
+    printf '%s' \"\$out\" | grep -q 'no installed backend can write webp' &&
+    ! printf '%s' \"\$out\" | grep -q 'could not convert'"
+check "preflight: no output is written for a refused batch" bash -c "
+  env PATH='$PREBIN' '$EGOMAT' convert -f webp -o '$TMP/preflight-out' '$TMP/photo.png' >/dev/null 2>&1
+  [ \$? -eq 4 ] && ! test -e '$TMP/preflight-out'"
+check "preflight: --dry-run refuses a dead target instead of planning" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert --dry-run -f avif '$TMP/photo.png' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] && ! printf '%s' \"\$out\" | grep -q 'would'"
+check "preflight: --verbose names each checked backend" bash -c "
+  out=\$(env PATH='$PREBIN' '$EGOMAT' convert --verbose -f webp '$TMP/photo.png' 2>&1)
+  printf '%s' \"\$out\" | grep -q 'webp coder is read-only here' &&
+    printf '%s' \"\$out\" | grep -q 'cwebp' &&
+    printf '%s' \"\$out\" | grep -q 'ffmpeg'"
+check "preflight: a writable target is not refused" bash -c \
+  "env PATH='$PREBIN' '$EGOMAT' convert --dry-run -f png '$TMP/photo.png' 2>&1 | grep -q 'would convert'"
+
+# A cwebp-only machine: webp without --resize is the specialist's job, but
+# with --resize no backend is left and the batch must be refused.
+SPBIN="$TMP/spbin"
+mkdir -p -- "$SPBIN"
+for t in bash dirname tr date sed head od; do ln -s "$(command -v $t)" "$SPBIN/$t"; done
+cat >"$SPBIN/cwebp" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$SPBIN/cwebp"
+
+check "preflight: --resize rules out a specialist-only target" bash -c "
+  out=\$(env PATH='$SPBIN' '$EGOMAT' convert --verbose -f webp -r 100 '$TMP/photo.png' 2>&1); rc=\$?
+  [ \$rc -eq 4 ] && printf '%s' \"\$out\" | grep -q 'does not support --resize'"
+check "preflight: the specialist alone is enough without --resize" bash -c \
+  "env PATH='$SPBIN' '$EGOMAT' convert --dry-run -f webp '$TMP/photo.png' 2>&1 | grep -q 'would convert'"
+
 # --- shell completions -----------------------------------------------------
 check "help completion" "$EGOMAT" help completion
 check "completion --help" "$EGOMAT" completion --help
