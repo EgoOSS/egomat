@@ -427,12 +427,13 @@ check "leading-zero quality is not read as octal" bash -c \
   "'$EGOMAT' convert -f webp -q 08 -o '$conf/lz' '$conf/photo.png' >/dev/null 2>&1 &&
    test -s '$conf/lz/photo.webp'"
 
-# resize writes the source format back out; a non-image name must not be
+# resize writes the format the contents have, never the name: a png named
+# "odd.exe" resizes to "odd-resized.png", so a non-image name is not
 # echoed into a new file of that name.
-check "resize refuses a non-image file name" bash -c \
+check "resize does not echo a non-image name into the output" bash -c \
   "cp '$conf/photo.png' '$conf/odd.exe' &&
-   ! '$EGOMAT' resize 100 '$conf/odd.exe' >/dev/null 2>&1 &&
-   ! test -e '$conf/odd-resized.exe'"
+   '$EGOMAT' resize 100 '$conf/odd.exe' >/dev/null 2>&1 &&
+   test -s '$conf/odd-resized.png' && ! test -e '$conf/odd-resized.exe'"
 check "resize accepts -- after the options" bash -c \
   "'$EGOMAT' resize 100 -o '$conf/rout' -- '$conf/photo.png' >/dev/null 2>&1 &&
    test -s '$conf/rout/photo-resized.png'"
@@ -508,6 +509,51 @@ check "log output drops C1 control characters" bash -c \
    ! LC_ALL=C grep -q $'\\xc2\\x9b' '$untrusted/c1.log' &&
    ! LC_ALL=C grep -q $'\\xc2\\x85' '$untrusted/c1.log'"
 
+# --- content detection -----------------------------------------------------
+# What a file is comes from its contents; the name is only a hint. A name
+# that disagrees with the contents gets a warning, and the contents win.
+ident="$TMP/identity"
+mkdir -p -- "$ident"
+cp -- "$TMP/photo.png" "$ident/mis.jpg"
+cp -- "$TMP/photo.jpg" "$ident/alias.jpeg"
+printf 'this is just text, not an image at all\n' >"$ident/junk.jpg"
+"$IM" "$TMP/photo.png" "$ident/shot.psd" 2>/dev/null
+
+check "inputs are identified by their contents" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out' '$ident/mis.jpg' >'$ident/mis.log' 2>&1 &&
+   test -s '$ident/out/mis.webp'"
+check "a mismatched name warns about both formats" bash -c \
+  "grep -q 'contents are png but the name says jpg' '$ident/mis.log' &&
+   grep -q '(treating it as png)' '$ident/mis.log'"
+check "a matching alias name is not a mismatch" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out2' '$ident/alias.jpeg' >'$ident/alias.log' 2>&1 &&
+   ! grep -q 'contents are' '$ident/alias.log'"
+check "resize writes the format the contents have" bash -c \
+  "'$EGOMAT' resize 100 -o '$ident/rout' '$ident/mis.jpg' >/dev/null 2>&1 &&
+   test -s '$ident/rout/mis-resized.png' && ! test -e '$ident/rout/mis-resized.jpg'"
+check "info reports the format from the contents" bash -c \
+  "'$EGOMAT' info '$ident/mis.jpg' | grep -q 'format : png'"
+check "optimize warns when the name disagrees" bash -c \
+  "cp -- '$ident/mis.jpg' '$ident/mis2.jpg' &&
+   '$EGOMAT' optimize -l light '$ident/mis2.jpg' 2>&1 | grep -q 'contents are png'"
+check "svg content is recognized behind a non-svg name" bash -c \
+  "cp -- '$TMP/logo.svg' '$ident/drawing.txt' &&
+   '$EGOMAT' convert -f webp '$ident/drawing.txt' 2>&1 | grep -q 'contents are svg'"
+check "a file that is not a readable image is reported clearly" bash -c \
+  "! '$EGOMAT' convert -f webp -o '$ident/out4' '$ident/junk.jpg' >'$ident/junk.log' 2>&1 &&
+   grep -q 'not a readable image' '$ident/junk.log' &&
+   ! test -e '$ident/out4/junk.webp'"
+check "an unreadable input counts as a failure in the summary" bash -c \
+  "'$EGOMAT' convert -f webp -o '$ident/out5' '$ident/junk.jpg' >'$ident/junk2.log' 2>&1;
+   grep -q '1 file(s) failed' '$ident/junk2.log'"
+check "dry run reports an unreadable input and writes nothing" bash -c \
+  "! '$EGOMAT' convert --dry-run -f webp -o '$ident/out6' '$ident/junk.jpg' >'$ident/dry.log' 2>&1;
+   grep -q 'not a readable image' '$ident/dry.log' && ! test -e '$ident/out6'"
+check "resize refuses a format it cannot write" bash -c \
+  "! '$EGOMAT' resize 100 -o '$ident/rout3' '$ident/shot.psd' >'$ident/psd.log' 2>&1 &&
+   grep -q 'psd is not a supported image format' '$ident/psd.log' &&
+   ! test -e '$ident/rout3'"
+
 # --- conversion ------------------------------------------------------------
 check "png -> webp" "$EGOMAT" convert -f webp "$TMP/photo.png"
 check "webp exists" test -s "$TMP/photo.webp"
@@ -556,7 +602,10 @@ check "verbose resize names the selected backend" bash -c \
   "'$EGOMAT' resize --verbose 120 -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'egomat: .*backend: '"
 check "default output carries no backend chatter" bash -c \
   "! '$EGOMAT' convert -f webp -o '$verb' '$TMP/photo.png' 2>&1 | grep -q 'backend'"
-printf 'this is not an image\n' >"$verb/broken.png"
+printf '\211PNG\r\n\032\nthis is not a decodable body\n' >"$verb/broken.png"
+# The PNG signature is intact, so the file reaches the backends as a png
+# and the failure is theirs to report: a file with no known signature at
+# all is reported as not a readable image before any backend runs.
 check "verbose convert reports the backend errors" bash -c \
   "'$EGOMAT' convert --verbose -f webp -o '$verb/out' '$verb/broken.png' >'$verb/broken.log' 2>&1; \
    [ \$? -eq 1 ] && grep -q 'failed:' '$verb/broken.log' && \
@@ -1231,7 +1280,7 @@ if command -v ffmpeg >/dev/null 2>&1; then
   FFONLY="$hard/ffonly"
   mkdir -p -- "$FFONLY"
   ln -s "$(command -v ffmpeg)" "$FFONLY/ffmpeg"
-  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename; do
+  for tool in bash cat chmod cp dirname head ln mkdir mv od printf rm sed stat tr wc awk mktemp realpath readlink basename; do
     tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$FFONLY/$tool"
   done
   check "ffmpeg fallback refuses unsupported percentage resize instead of guessing" bash -c \
@@ -1243,7 +1292,7 @@ if command -v avifenc >/dev/null 2>&1; then
   AVIFONLY="$hard/avifonly"
   mkdir -p -- "$AVIFONLY"
   ln -s "$(command -v avifenc)" "$AVIFONLY/avifenc"
-  for tool in bash cat chmod cp dirname ln mkdir mv printf rm sed stat tr wc awk mktemp realpath readlink basename grep; do
+  for tool in bash cat chmod cp dirname head ln mkdir mv od printf rm sed stat tr wc awk mktemp realpath readlink basename grep; do
     tpath=$(command -v "$tool" 2>/dev/null) && [ -n "$tpath" ] && ln -sf "$tpath" "$AVIFONLY/$tool"
   done
   check "avifenc honors quality direction (q90 >= q10)" bash -c \

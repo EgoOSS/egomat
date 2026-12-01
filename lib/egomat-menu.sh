@@ -149,7 +149,8 @@ Usage:
 
 Options:
   -f, --format FMT     target format, required: $EGOMAT_TARGETS
-                       ("jpeg" means jpg, "tif" means tiff; a leading dot
+                       ("jpeg", "jpe", and "jfif" mean jpg,
+                       "tif" means tiff; a leading dot
                        such as ".webp" is accepted)
   -q, --quality N      quality 1-100 for lossy formats
                        (ImageMagick defaults: jpg 88, webp 82, avif 60,
@@ -216,7 +217,13 @@ Behaviour:
   the batch by default: the remaining inputs are attempted and all
   failures appear in the summary. --fail-fast stops after the first
   failure and reports how many inputs were left unprocessed; skipped
-  inputs are not failures. With --recursive,
+  inputs are not failures.
+  Every input is identified by its contents before its name is trusted:
+  when the two disagree, a warning names both and the contents decide
+  how the file is read. An input that nothing here can open is reported
+  as not a readable image, counted as a failure, and not handed to any
+  backend.
+  With --recursive,
   a directory argument is an error without the flag; with it, nested
   images are converted and skipped non-images are reported in the final
   summary as skipped inputs, never as failures. Without --verbose the
@@ -308,6 +315,10 @@ Behaviour:
   savings, and the elapsed time.
   A failure does not stop the batch by default; --fail-fast stops after
   the first failure and reports how many inputs were left unprocessed.
+  Every input is identified by its contents before its name is trusted:
+  when the two disagree, a warning names both and the optimization pass
+  follows the contents. An input that nothing here can open is reported
+  as not a readable image, counted as a failure, and not attempted.
   With --recursive, a directory argument is an
   error without the flag; with it, nested images are optimized and
   skipped non-images are reported as skipped inputs, never as failures.
@@ -386,7 +397,11 @@ Options:
 
 Behaviour:
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
-  photo-resized.jpg next to the source. Use --suffix to change the name
+  photo-resized.jpg next to the source. The format written is the one
+  the contents have, not the one the name claims: a PNG called photo.jpg
+  becomes photo-resized.png, with a warning naming both when they
+  disagree, and an input that nothing here can open is reported as not
+  a readable image and counted as a failure. Use --suffix to change the name
   and --outdir to change the folder. Resizing re-encodes the image, so
   a lossy source (jpg, webp, avif) can lose a little more quality;
   --quality keeps that under control. With several input files, each
@@ -451,8 +466,12 @@ Options:
 Behaviour:
   Prints the path, format, pixel dimensions, and byte size for each
   file, and a "N file(s), SIZE total" line on standard error when more
-  than one file is listed. Files that are not readable are reported on
-  stderr and skipped; info never modifies a file. As for the other
+  than one file is listed. The format shown is read from the contents
+  of the file; a name that disagrees gets a warning naming both. Files
+  that are not readable are reported on
+  stderr and skipped; a file that nothing here can open is reported as
+  not a readable image and counted as a failure. info never modifies a
+  file. As for the other
   commands, exit status 1 means no input could be read and 3 means only
   some could. Use "--" before file names that begin with a dash. Global
   --quiet/--verbose go before the command, e.g.

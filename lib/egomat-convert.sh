@@ -8,8 +8,8 @@ norm_format() {
   f=$(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z')
   f=${f#.}
   case $f in
-    jpeg) f=jpg ;;
-    tif)  f=tiff ;;
+    jpeg|jpe|jfif) f=jpg ;;
+    tif)           f=tiff ;;
   esac
   printf '%s\n' "$f"
 }
@@ -254,7 +254,10 @@ rt_try_specialist() {
   _EGOMAT_BACKEND_SKIP=""
   safe_path_to src "$1"
   safe_path_to out "$2"
-  ext=$(file_ext "$src")
+  # The input format comes from the contents (see check_input_to), so a
+  # specialist is not skipped just because the source is misnamed. Only
+  # when the contents were not identified does the name decide.
+  ext=${4:-$(file_ext "$src")}
   rm -f -- "$out" 2>/dev/null
   case $fmt in
     webp)
@@ -398,7 +401,9 @@ rt_try_ffmpeg() {
 # backend that did not produce it failed or was skipped.
 rt_convert() {
   local src=$1 out=$2 fmt=$3 ext raster="" used="" rc=1 sp_name
-  ext=$(file_ext "$src")
+  # The input format comes from the contents when they were identified
+  # (see check_input_to); the name is only the fallback.
+  ext=${EGOMAT_INPUT_FORMAT:-$(file_ext "$src")}
 
   case $ext in
     svg|svgz)
@@ -406,6 +411,9 @@ rt_convert() {
         raster=$EGOMAT_TEMP_PATH
         if rt_rasterize_svg "$src" "$raster"; then
           src=$raster
+          # The raster is a PNG whatever the source was named, and that is
+          # what the backends now read.
+          ext=png
         else
           egomat_remove_temp "$raster"
           raster=""
@@ -431,7 +439,7 @@ rt_convert() {
     rt_note_failure "$(rt_im_label)"
   fi
   if [ "$rc" -ne 0 ] && [ -n "$sp_name" ]; then
-    if rt_try_specialist "$src" "$out" "$fmt" && [ -s "$out" ]; then
+    if rt_try_specialist "$src" "$out" "$fmt" "$ext" && [ -s "$out" ]; then
       rc=0
       used=$sp_name
     else
@@ -958,13 +966,22 @@ cmd_convert() {
   expand_inputs convert "${files[@]}"
   egomat_install_temp_traps
 
-  local f rc=0 ok=0 failed=0
+  local f rc=0 ok=0 failed=0 in_format irc
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     egomat_progress_step "$f"
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      # Reported as not a readable image above; no backend is tried on it.
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
+      egomat_fail_fast_stop convert && break
+      continue
+    fi
     if convert_one "$f"; then
       ok=$((ok + 1))
     else
@@ -1091,30 +1108,43 @@ cmd_resize() {
   OPT_DELETE_SOURCE=0
   OPT_KIND=resize
 
-  local f rc=0 ok=0 failed=0 lossless_q=0
+  local f rc=0 ok=0 failed=0 lossless_q=0 in_format irc
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
   egomat_progress_begin
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     egomat_progress_step "$f"
-    OPT_FORMAT=$(norm_format "$(file_ext "$f")")
-    if [ -z "$OPT_FORMAT" ]; then
-      log_error "cannot tell the format of $f"
+    # The format is read from the contents, never trusted from the name:
+    # a misnamed image is resized back out in the format it really is.
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      # Reported as not a readable image above; no backend is tried on it.
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       failed=$((failed + 1))
       egomat_fail_fast_stop resize && break
       continue
     fi
-    # Resize writes the source format back out, so the source name must
-    # be a known image name; anything else (a stray .exe, .txt, ...) must
-    # not be echoed into a new file of that name.
-    if ! is_image_name "$f"; then
-      log_error "cannot resize '$f': not a recognized image name"
-      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
-      failed=$((failed + 1))
-      egomat_fail_fast_stop resize && break
-      continue
+    OPT_FORMAT=$in_format
+    if [ "$irc" -eq 0 ]; then
+      if [ -z "$OPT_FORMAT" ]; then
+        log_error "cannot tell the format of $f"
+        EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+        failed=$((failed + 1))
+        egomat_fail_fast_stop resize && break
+        continue
+      fi
+      # Resize writes the source format back out, so it must be one Egomat
+      # can name; anything else is refused instead of echoed into a new
+      # file of that name.
+      if ! is_image_format "$OPT_FORMAT"; then
+        log_error "cannot resize '$f': $OPT_FORMAT is not a supported image format"
+        EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+        failed=$((failed + 1))
+        egomat_fail_fast_stop resize && break
+        continue
+      fi
     fi
     case $OPT_FORMAT in
       png|gif|bmp|tiff|ico)
@@ -1172,7 +1202,7 @@ cmd_info() {
   expand_inputs info "${files[@]}"
   # img_dims_to may need a wildcard-free IM source name (see im_safe_source).
   egomat_install_temp_traps
-  local f dims fmt sz count=0 total=0 ok=0 failed=0
+  local f dims fmt sz count=0 total=0 ok=0 failed=0 in_format irc
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       log_warn "not a readable file: $f"
@@ -1180,8 +1210,17 @@ cmd_info() {
       failed=$((failed + 1))
       continue
     fi
+    # The format shown is read from the contents; a name that disagrees
+    # gets a warning from check_input_to.
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
+      continue
+    fi
     img_dims_to dims "$f"
-    fmt=$(file_ext "$f")
+    fmt=$in_format
     sz=$(fsize "$f")
     printf '%s\n' "$(sanitize_display "$f")"
     printf '  format : %s\n' "$(sanitize_display "${fmt:-unknown}")"

@@ -120,6 +120,28 @@ tool's own first error line, or the reason it was not tried (not installed,
 unsupported `--resize`, and so on). Without `--verbose` the messages stay
 short and non-technical.
 
+## Inputs are identified by content
+
+What a file is comes from its contents, not from its name. Every input is
+checked against the image signatures Egomat knows before any backend sees
+it, and the contents decide how the file is read: a PNG called
+`photo.jpg`, or a real JPEG called `picture.dat`, gets a warning naming
+both (`contents are png but the name says jpg: ... (treating it as png)`)
+and is processed as what it really is. `resize` writes the resized copy
+in the format the contents have, `optimize` runs the matching optimization
+passes, and `info` reports that format, so a misleading name never turns
+into a misleading output. When the name and the contents agree — including
+alias spellings such as `.jpeg` for jpg — nothing is printed.
+
+When the contents start with no signature Egomat recognizes, the readers
+get the last word: a file they can still open is processed with the name
+as a hint (ImageMagick reads many more formats than the signatures cover),
+and a file nothing here can open is reported as `not a readable image`,
+counted as a failure, and never handed to a backend. The check reads
+signatures, not pixels: a truncated JPEG with an intact header is still
+treated as a JPEG, and a decode error is reported by the backend that
+hits it.
+
 ## Directory input
 
 `convert`, `optimize`, `resize`, and `info` accept directories as inputs when

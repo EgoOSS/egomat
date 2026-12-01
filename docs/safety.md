@@ -13,6 +13,10 @@ expand a wildcard:
   is copied to a temporary file without an extension, so the format comes
   from the content of the file and never from its name. A mislabelled
   image therefore still converts;
+- inputs are identified by their contents before their name is trusted:
+  a name that disagrees with the contents gets a warning and the contents
+  win, and a file that nothing here can open is reported as not a
+  readable image before any backend is tried on it;
 - FFmpeg and FFprobe are restricted to local files and pipes;
 - control characters are removed from names before they reach the
   terminal, so a name cannot repaint the screen or forge a log line.

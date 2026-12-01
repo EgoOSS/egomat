@@ -681,7 +681,11 @@ optimize_one() {
   fi
   chmod u+w -- "$stage_work" 2>/dev/null || true
 
-  optimize_apply "$stage_work" "$ext" "$level"
+  # The optimization pass follows the format the contents have (see
+  # check_input_to), not the name: a JPEG called photo.png gets the JPEG
+  # passes. The name is only the fallback for contents no signature
+  # covers.
+  optimize_apply "$stage_work" "${EGOMAT_INPUT_FORMAT:-$ext}" "$level"
   if [ -n "$mode" ]; then
     chmod "$mode" -- "$stage_work" 2>/dev/null || true
   fi
@@ -842,7 +846,7 @@ cmd_optimize() {
     die_dependency "optimize: no image optimizer found. Install one of oxipng, optipng, pngquant, jpegoptim, gifsicle, svgo, cwebp/webpmux or ImageMagick."
   expand_inputs optimize "${files[@]}"
 
-  local f rc=0 ok=0 failed=0
+  local f rc=0 ok=0 failed=0 in_format irc
   egomat_install_temp_traps
   EGOMAT_BATCH_TOTAL=${#EGOMAT_INPUT_FILES[@]}
   EGOMAT_BATCH_INDEX=0
@@ -850,6 +854,15 @@ cmd_optimize() {
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     EGOMAT_BATCH_INDEX=$((EGOMAT_BATCH_INDEX + 1))
     egomat_progress_step "$f"
+    check_input_to in_format "$f"
+    irc=$?
+    if [ "$irc" -eq 2 ]; then
+      # Reported as not a readable image above; no optimizer is tried on it.
+      EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
+      failed=$((failed + 1))
+      egomat_fail_fast_stop optimize && break
+      continue
+    fi
     if optimize_one "$f"; then
       ok=$((ok + 1))
     else
