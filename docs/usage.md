@@ -15,6 +15,7 @@ egomat resize 1600 -q 85 -- photo.jpg
 egomat info -- shot.png
 egomat info --recursive photos/
 egomat formats
+egomat formats --from jpg --to avif
 egomat doctor
 egomat assistant
 ```
@@ -26,6 +27,13 @@ command synopsis and option list, `egomat help COMMAND` (for example
 `egomat doctor` checks the machine itself — required utilities, readers,
 backends, dialogs, file-manager actions, and install paths — and prints a
 suggested next step for every problem it finds.
+`egomat formats --from jpg --to avif` answers one exact conversion: whether
+it is possible with the tools installed here, which backend `convert` would
+attempt first, and the fallback backends it would consider in order with the
+reason each one would or would not run. The report mirrors the backend order
+of `convert` (ImageMagick, then a format specialist such as `cwebp` or
+`avifenc`, then FFmpeg) and, like the `formats` inventory, is a tool check,
+not a codec probe.
 
 Batches of more than one file prefix each per-file message with its position
 (`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
@@ -188,6 +196,9 @@ in `egomat help`.
 A batch that converts some files and fails on others exits 3; a batch where
 nothing succeeded exits 1. Skipped inputs (non-images, `--on-conflict skip`)
 are never failures, so a run that only skipped things still exits 0.
+`egomat formats --from --to` uses 0 and 1 as its answer: 0 when the
+conversion is possible on this machine, 1 when no installed backend can do
+it, so scripts can check a pair before starting a batch.
 
 ## Resize
 

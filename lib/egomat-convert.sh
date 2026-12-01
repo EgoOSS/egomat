@@ -309,6 +309,145 @@ rt_convert() {
 }
 
 # ---------------------------------------------------------------------------
+# formats --from/--to: report whether one exact conversion is possible with
+# the tools installed here, and which backend convert would attempt first.
+# This is a tool-presence check, not a codec probe: the report mirrors the
+# backend order and dispatch rules of rt_convert above (ImageMagick, then a
+# format specialist, then FFmpeg), and a present backend must still support
+# both formats. Returns 0 when at least one backend could handle the pair
+# and 1 when none can.
+# ---------------------------------------------------------------------------
+
+# Print one backend row of the conversion report: number, name, yes/no,
+# and an optional note.
+_rt_row() {
+  printf '    %s. %-24s %s' "$1" "$2" "$3"
+  [ -n "${4-}" ] && printf '  %s' "$4"
+  printf '\n'
+}
+
+rt_report_conversion() {
+  local from=$1 to=$2
+  local eff=$from m="" n=0 first="" possible=0
+  local im_name im_status im_note=""
+  local sp_tool="" sp_label="" sp_exts="" sp_status="" sp_note=""
+  local ff_name=ffmpeg ff_status="" ff_note=""
+
+  # SVG input is rasterised to PNG before the backends see it (rt_convert
+  # above), so a specialist that accepts PNG input accepts rasterised SVG
+  # as well.
+  case $from in
+    svg|svgz)
+      if have rsvg-convert || have inkscape || have resvg; then
+        eff=png
+      fi
+      ;;
+  esac
+
+  # ImageMagick is considered first, for every source and target.
+  if m=$(detect_magick 2>/dev/null); then
+    case $m in
+      magick) im_name='ImageMagick 7 (magick)' ;;
+      *)      im_name='ImageMagick 6 (convert)' ;;
+    esac
+    im_status=yes
+  else
+    im_name='ImageMagick'
+    im_status=no
+    im_note='(not installed)'
+  fi
+
+  # The format specialist for the target: cwebp, avifenc, or img2pdf.
+  # Each reads only the source formats listed in rt_try_specialist, and
+  # only when no --resize is given.
+  case $to in
+    webp) sp_tool=cwebp;   sp_label='cwebp (WebP encoder)';   sp_exts='png jpg tiff' ;;
+    avif) sp_tool=avifenc; sp_label='avifenc (AVIF encoder)'; sp_exts='png jpg' ;;
+    pdf)  sp_tool=img2pdf; sp_label='img2pdf (PDF writer)';   sp_exts='' ;;
+  esac
+  if [ -n "$sp_tool" ]; then
+    local sp_reads=1
+    if [ -n "$sp_exts" ]; then
+      case " $sp_exts " in
+        *" $eff "*) ;;
+        *) sp_reads=0 ;;
+      esac
+    fi
+    if [ "$sp_reads" -eq 0 ]; then
+      sp_status=no
+      sp_note="(reads ${sp_exts// /, } input only)"
+    elif have "$sp_tool"; then
+      sp_status=yes
+      sp_note='(only without --resize)'
+    else
+      sp_status=no
+      sp_note='(not installed)'
+    fi
+  fi
+
+  # FFmpeg is the last fallback, and only for the targets rt_try_ffmpeg
+  # writes.
+  case $to in
+    jpg|webp|avif|gif|png)
+      if have ffmpeg; then
+        ff_status=yes
+      else
+        ff_status=no
+        ff_note='(not installed)'
+      fi
+      ;;
+    *)
+      ff_status=no
+      ff_note="(cannot write $to)"
+      ;;
+  esac
+
+  # The verdict and the first backend up come from the same order.
+  if [ "$im_status" = yes ]; then
+    possible=1; first=$im_name
+  elif [ -n "$sp_tool" ] && [ "$sp_status" = yes ]; then
+    possible=1; first=$sp_label
+  elif [ "$ff_status" = yes ]; then
+    possible=1; first=$ff_name
+  fi
+
+  if [ "$possible" -eq 1 ]; then
+    printf '%s -> %s: possible\n' "$from" "$to"
+    printf '  first backend to attempt: %s\n' "$first"
+  else
+    printf '%s -> %s: not possible\n' "$from" "$to"
+    printf '  first backend to attempt: none\n'
+  fi
+
+  printf '  backends convert would consider, in order:\n'
+  n=$((n + 1)); _rt_row "$n" "$im_name" "$im_status" "$im_note"
+  if [ -n "$sp_tool" ]; then
+    n=$((n + 1)); _rt_row "$n" "$sp_label" "$sp_status" "$sp_note"
+  fi
+  n=$((n + 1)); _rt_row "$n" "$ff_name" "$ff_status" "$ff_note"
+
+  if [ "$possible" -eq 0 ]; then
+    printf '  hint: install one of the missing backends listed above and check again.\n'
+  fi
+  case $from in
+    svg|svgz)
+      if [ "$eff" = png ]; then
+        printf '  note: svg input is rasterised to png first (rsvg-convert, inkscape, or resvg).\n'
+      else
+        printf '  note: svg input needs a rasteriser (rsvg-convert, inkscape, resvg) or ImageMagick to be read.\n'
+      fi
+      ;;
+  esac
+  printf '  note: this is a tool check, not a codec probe; a backend must\n'
+  printf '  still support both formats on this machine.\n'
+
+  if [ "$possible" -eq 1 ]; then
+    return 0
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
 # One file
 # ---------------------------------------------------------------------------
 convert_one() {

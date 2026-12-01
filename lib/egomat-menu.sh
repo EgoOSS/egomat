@@ -12,7 +12,7 @@ Usage:
   $EGOMAT_NAME optimize [options] FILE...
   $EGOMAT_NAME resize GEOMETRY [options] FILE...
   $EGOMAT_NAME info FILE...
-  $EGOMAT_NAME formats
+  $EGOMAT_NAME formats [--from FMT --to FMT]
   $EGOMAT_NAME doctor
   $EGOMAT_NAME assistant [FILE...]
   $EGOMAT_NAME menu ACTION [PARAM] FILE...
@@ -465,23 +465,40 @@ EOF
 
 usage_formats() {
   cat <<EOF
-$EGOMAT_NAME formats — list installed image tools and target formats.
+$EGOMAT_NAME formats — list installed image tools and target formats,
+or check one exact conversion.
 
 Usage:
   $EGOMAT_NAME formats
+  $EGOMAT_NAME formats --from FORMAT --to FORMAT
 
 Options:
+  --from FORMAT        source format of the conversion to check
+  --to FORMAT          target format of the conversion to check
   -h, --help           show this help and exit
 
 Behaviour:
-  Lists the target formats ($EGOMAT_TARGETS) and which known
-  conversion, optimisation, and dialog tools are present on this
+  With no options, lists the target formats ($EGOMAT_TARGETS) and which
+  known conversion, optimisation, and dialog tools are present on this
   machine. This is a tool inventory, not a probe: a tool being present
   does not guarantee it can encode every listed target. Run "optimize"
   or "convert" to see whether a concrete job works.
 
+  With --from and --to, answers one exact conversion instead: whether it
+  is possible with the tools installed here, which backend "convert"
+  would attempt first, and the fallback backends it would consider in
+  order, with the reason each one would or would not run. The report
+  mirrors the backend order of "convert" (ImageMagick, then a format
+  specialist such as cwebp or avifenc, then FFmpeg) and is still a
+  presence check, not a codec probe. The two options belong together;
+  --to must be one of the target formats. The exit status is 0 when at
+  least one backend could handle the conversion and 1 when none can, so
+  scripts can check a pair before starting a batch.
+
 Examples:
   $EGOMAT_NAME formats
+  $EGOMAT_NAME formats --from jpg --to avif
+  $EGOMAT_NAME formats --from=png --to=webp
   $EGOMAT_NAME formats | grep -E "magick|ffmpeg"
   $EGOMAT_NAME help formats
 EOF
@@ -944,13 +961,52 @@ cmd_assistant() {
 }
 
 # ---------------------------------------------------------------------------
-# formats — what this machine can actually do
+# formats — what this machine can actually do, or whether one exact
+# conversion is possible and which backend convert would attempt for it.
 # ---------------------------------------------------------------------------
 cmd_formats() {
   if args_have_help_flag "$@"; then
     usage_formats
     return 0
   fi
+  local from="" to=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --from)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option --from needs a value"
+        from=$2; shift 2 ;;
+      --from=*)
+        [ -n "${1#*=}" ] || die_usage "option --from needs a value"
+        from=${1#*=}; shift ;;
+      --to)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option --to needs a value"
+        to=$2; shift 2 ;;
+      --to=*)
+        [ -n "${1#*=}" ] || die_usage "option --to needs a value"
+        to=${1#*=}; shift ;;
+      -*) die_usage "formats: unknown option: $1" ;;
+      *)  die_usage "formats: unexpected argument: $1" ;;
+    esac
+  done
+
+  if [ -n "$from" ] || [ -n "$to" ]; then
+    { [ -n "$from" ] && [ -n "$to" ]; } ||
+      die_usage "formats: --from and --to belong together (they check one exact conversion)"
+    from=$(norm_format "$from")
+    to=$(norm_format "$to")
+    case $from in
+      ''|*[!a-z0-9]*)
+        die_usage "formats: invalid source format '$from' (use a name like jpg or png)" ;;
+    esac
+    if [ "${#from}" -gt 12 ]; then
+      die_usage "formats: invalid source format '$from' (use a name like jpg or png)"
+    fi
+    format_supported "$to" ||
+      die_usage "formats: unsupported target format '$to' (supported: $EGOMAT_TARGETS)"
+    rt_report_conversion "$from" "$to"
+    return $?
+  fi
+
   printf 'Target formats: %s\n\n' "$EGOMAT_TARGETS"
 
   printf 'Conversion backends:\n'

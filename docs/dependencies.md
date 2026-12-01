@@ -18,6 +18,8 @@ Go 1.23+ to build and the [Fyne](https://fyne.io) toolkit, which is fetched by
 | Desktop dialogs | `kdialog` (KDE) or `zenity` (GTK) |
 
 The `assistant` command needs `kdialog` or `zenity`. The `formats` report is a
-tool inventory, not a probe of every codec and source/target combination.
+tool inventory, not a probe of every codec and source/target combination;
+`egomat formats --from jpg --to avif` narrows it to one exact conversion and
+still checks tool presence and backend rules, not codecs.
 `egomat doctor` checks what is present and suggests what to install for every
 problem it finds.

@@ -59,6 +59,7 @@ egomat optimize -l balanced --backup -- photo.jpg
 egomat resize 1600 -- photo.jpg
 egomat info -- shot.png
 egomat formats                # see which backends you have
+egomat formats --from jpg --to avif   # check one exact conversion
 egomat doctor                 # check the setup, with suggested fixes
 ```
 

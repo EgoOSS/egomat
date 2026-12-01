@@ -120,6 +120,40 @@ check "help unknown topic is refused" bash -c \
 check "help flag after -- is a filename, not help" bash -c \
   "cd '$TMP' && ! '$EGOMAT' convert -f webp -- --help >/dev/null 2>&1"
 
+# --- formats conversion check ----------------------------------------------
+check "formats --from jpg --to avif reports possible" bash -c \
+  "'$EGOMAT' formats --from jpg --to avif | grep -q 'jpg -> avif: possible'"
+check "formats query exits 0 when possible" \
+  "$EGOMAT" formats --from jpg --to avif
+check "formats query names the first backend" bash -c \
+  "'$EGOMAT' formats --from jpg --to avif | grep -q 'first backend to attempt: ImageMagick'"
+check "formats --from=jpeg --to=AVIF normalizes the names" bash -c \
+  "'$EGOMAT' formats --from=jpeg --to=AVIF | grep -q 'jpg -> avif: possible'"
+check "formats query explains svg rasterisation" bash -c \
+  "'$EGOMAT' formats --from svg --to png | grep -q 'raster'"
+check "formats query explains specialist input limits" bash -c \
+  "'$EGOMAT' formats --from gif --to avif | grep -q 'reads png, jpg input only'"
+check "formats query lists the pdf specialist" bash -c \
+  "'$EGOMAT' formats --from jpg --to pdf | grep -q 'img2pdf'"
+check "formats --from without --to is refused" bash -c \
+  "'$EGOMAT' formats --from jpg >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats --to without --from is refused" bash -c \
+  "'$EGOMAT' formats --to avif >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query rejects an unknown target" bash -c \
+  "'$EGOMAT' formats --from jpg --to nonsense >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query rejects a bad source format" bash -c \
+  "'$EGOMAT' formats --from 'j p g' --to avif >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats --from without a value is refused" bash -c \
+  "'$EGOMAT' formats --from >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats with an unexpected argument is refused" bash -c \
+  "'$EGOMAT' formats extra >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "formats query exits 1 when no backend can do it" bash -c "
+  MINBIN='$TMP/minbin'
+  mkdir -p -- \"\$MINBIN\"
+  for t in bash dirname tr date; do ln -s \"\$(command -v \$t)\" \"\$MINBIN/\$t\"; done
+  out=\$(env PATH=\"\$MINBIN\" '$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'not possible'"
+
 # --- shell completions -----------------------------------------------------
 check "help completion" "$EGOMAT" help completion
 check "completion --help" "$EGOMAT" completion --help
@@ -145,6 +179,16 @@ check "bash completion suggests formats" bash -c "
   COMP_WORDS=(egomat convert -f we); COMP_CWORD=3
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *webp* ]]"
+check "bash completion suggests formats --from values" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat formats --from j); COMP_CWORD=3
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *jpg* ]]"
+check "bash completion suggests formats options" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat formats --); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--from* ]]"
 check "bash completion suggests levels" bash -c "
   source '$ROOT/share/completions/egomat.bash'
   COMP_WORDS=(egomat optimize -l ag); COMP_CWORD=3

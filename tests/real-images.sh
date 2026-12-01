@@ -131,6 +131,10 @@ for image in "${images[@]}"; do
   check "sample $i is readable" image_info "$staged"
 done
 
+# The capability query agrees that the real samples' conversion works here.
+check "formats reports jpg -> png possible for the samples" \
+  egomat formats --from jpg --to png
+
 # Convert every real photo to a resized PNG. Names deliberately include spaces
 # and a leading dash; the source samples themselves are never modified.
 for i in "${!work_images[@]}"; do

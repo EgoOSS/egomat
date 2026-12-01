@@ -28,7 +28,7 @@ function __egomat_positionals
                 break
             case '--*'
                 continue
-            case '-f' '--format' '-q' '--quality' '-r' '--resize' '--size' '-o' '--outdir' '--output-dir' '-s' '--suffix' '-l' '--level' '--on-conflict' '--prefix' '--files-from' '--files-from0'
+            case '-f' '--format' '-q' '--quality' '-r' '--resize' '--size' '-o' '--outdir' '--output-dir' '-s' '--suffix' '-l' '--level' '--on-conflict' '--prefix' '--files-from' '--files-from0' '--from' '--to'
                 set skip 1
             case '-*'
                 continue
@@ -72,6 +72,8 @@ complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l o
 complete -c egomat -n '__fish_seen_subcommand_from install uninstall' -l prefix -r -f -a '(__fish_complete_directories)' -d 'install under DIR'
 
 # Per-command options.
+complete -c egomat -n '__fish_seen_subcommand_from formats' -l from -x -a 'png jpg jpeg webp avif gif bmp tiff tif ico pdf svg svgz' -d 'source format of the conversion to check'
+complete -c egomat -n '__fish_seen_subcommand_from formats' -l to -x -a 'png jpg jpeg webp avif gif bmp tiff tif ico pdf' -d 'target format of the conversion to check'
 complete -c egomat -n '__fish_seen_subcommand_from convert resize' -s q -l quality -x -d 'quality 1-100 for lossy formats'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -s r -l resize -l size -x -d 'resize geometry, e.g. 1920x1080'
 complete -c egomat -n '__fish_seen_subcommand_from convert' -s s -l suffix -x -d 'add SUFFIX to the new file name'
