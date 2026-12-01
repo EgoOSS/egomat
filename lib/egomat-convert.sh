@@ -311,11 +311,12 @@ rt_convert() {
 # ---------------------------------------------------------------------------
 # formats --from/--to: report whether one exact conversion is possible with
 # the tools installed here, and which backend convert would attempt first.
-# This is a tool-presence check, not a codec probe: the report mirrors the
-# backend order and dispatch rules of rt_convert above (ImageMagick, then a
-# format specialist, then FFmpeg), and a present backend must still support
-# both formats. Returns 0 when at least one backend could handle the pair
-# and 1 when none can.
+# The report mirrors the backend order and dispatch rules of rt_convert above
+# (ImageMagick, then a format specialist, then FFmpeg), and probes codec
+# support from the tools' own format lists ("magick -list format", FFmpeg's
+# encoder/decoder/muxer lists) instead of taking tool presence as proof.
+# Returns 0 when at least one backend could handle the pair and 1 when none
+# can.
 # ---------------------------------------------------------------------------
 
 # Print one backend row of the conversion report: number, name, yes/no,
@@ -328,10 +329,10 @@ _rt_row() {
 
 rt_report_conversion() {
   local from=$1 to=$2
-  local eff=$from m="" n=0 first="" possible=0
+  local eff=$from readfmt=$from m="" n=0 first="" possible=0
   local im_name im_status im_note=""
   local sp_tool="" sp_label="" sp_exts="" sp_status="" sp_note=""
-  local ff_name=ffmpeg ff_status="" ff_note=""
+  local ff_name=ffmpeg ff_status="" ff_note="" ff_rc=0
 
   # SVG input is rasterised to PNG before the backends see it (rt_convert
   # above), so a specialist that accepts PNG input accepts rasterised SVG
@@ -340,17 +341,39 @@ rt_report_conversion() {
     svg|svgz)
       if have rsvg-convert || have inkscape || have resvg; then
         eff=png
+        readfmt=png
       fi
       ;;
   esac
 
-  # ImageMagick is considered first, for every source and target.
+  # ImageMagick is considered first, for every source and target. The probe
+  # reads ImageMagick's own coder list, so a build without the coder is
+  # reported instead of being taken as proof that every target works.
+  local im_mode="" im_src_mode=""
   if m=$(detect_magick 2>/dev/null); then
     case $m in
       magick) im_name='ImageMagick 7 (magick)' ;;
       *)      im_name='ImageMagick 6 (convert)' ;;
     esac
-    im_status=yes
+    im_coder_mode_to im_mode "$to"
+    case $im_mode in
+      '')
+        im_status=no; im_note="(no $to coder here)" ;;
+      ?w*)
+        im_status=yes ;;
+      *)
+        im_status=no; im_note="($to coder is read-only here)" ;;
+    esac
+    if [ "$im_status" = yes ]; then
+      im_coder_mode_to im_src_mode "$readfmt"
+      case $im_src_mode in
+        r*) ;;
+        '')
+          im_status=no; im_note="(no $readfmt coder here)" ;;
+        *)
+          im_status=no; im_note="($readfmt coder is write-only here)" ;;
+      esac
+    fi
   else
     im_name='ImageMagick'
     im_status=no
@@ -386,11 +409,27 @@ rt_report_conversion() {
   fi
 
   # FFmpeg is the last fallback, and only for the targets rt_try_ffmpeg
-  # writes.
+  # writes. The probe checks FFmpeg's own encoder, decoder, and muxer lists
+  # for the exact codec rt_try_ffmpeg would use.
   case $to in
     jpg|webp|avif|gif|png)
       if have ffmpeg; then
-        ff_status=yes
+        if ffmpeg_can_write "$to"; then
+          ffmpeg_can_read "$readfmt"
+          ff_rc=$?
+          case $ff_rc in
+            0)
+              ff_status=yes ;;
+            2)
+              ff_status=yes
+              ff_note="($readfmt input is not probed; assuming readable)" ;;
+            *)
+              ff_status=no; ff_note="(cannot read $readfmt here)" ;;
+          esac
+        else
+          ff_status=no
+          ff_note="(no encoder or muxer for $to here)"
+        fi
       else
         ff_status=no
         ff_note='(not installed)'
@@ -438,8 +477,9 @@ rt_report_conversion() {
       fi
       ;;
   esac
-  printf '  note: this is a tool check, not a codec probe; a backend must\n'
-  printf '  still support both formats on this machine.\n'
+  printf "  note: codec support is probed from the tools' own format lists\n"
+  printf '  ("magick -list format", ffmpeg encoder/decoder/muxer lists); a\n'
+  printf '  probe is not a trial encode, so run a one-file --dry-run first.\n'
 
   if [ "$possible" -eq 1 ]; then
     return 0

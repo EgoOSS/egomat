@@ -76,6 +76,8 @@ fi
 
 check "help runs" "$EGOMAT" help
 check "formats runs" "$EGOMAT" formats
+check "formats lists probed encoding support" bash -c \
+  "'$EGOMAT' formats | grep -q 'Probed encoding support'"
 
 # --- per-command help ------------------------------------------------------
 check "help convert" "$EGOMAT" help convert
@@ -121,14 +123,20 @@ check "help flag after -- is a filename, not help" bash -c \
   "cd '$TMP' && ! '$EGOMAT' convert -f webp -- --help >/dev/null 2>&1"
 
 # --- formats conversion check ----------------------------------------------
-check "formats --from jpg --to avif reports possible" bash -c \
-  "'$EGOMAT' formats --from jpg --to avif | grep -q 'jpg -> avif: possible'"
-check "formats query exits 0 when possible" \
-  "$EGOMAT" formats --from jpg --to avif
-check "formats query names the first backend" bash -c \
-  "'$EGOMAT' formats --from jpg --to avif | grep -q 'first backend to attempt: ImageMagick'"
+check "formats query verdict matches its exit status" bash -c "
+  out=\$('$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  if printf '%s' \"\$out\" | grep -q 'jpg -> avif: possible'; then
+    [ \$rc -eq 0 ]
+  else
+    [ \$rc -eq 1 ]
+  fi"
+check "formats query names the first backend when possible" bash -c "
+  out=\$('$EGOMAT' formats --from jpg --to avif 2>/dev/null)
+  printf '%s' \"\$out\" | grep -q 'jpg -> avif: possible' || exit 0
+  printf '%s' \"\$out\" | grep -q 'first backend to attempt:' &&
+    ! printf '%s' \"\$out\" | grep -q 'first backend to attempt: none'"
 check "formats --from=jpeg --to=AVIF normalizes the names" bash -c \
-  "'$EGOMAT' formats --from=jpeg --to=AVIF | grep -q 'jpg -> avif: possible'"
+  "'$EGOMAT' formats --from=jpeg --to=AVIF | grep -q 'jpg -> avif:'"
 check "formats query explains svg rasterisation" bash -c \
   "'$EGOMAT' formats --from svg --to png | grep -q 'raster'"
 check "formats query explains specialist input limits" bash -c \
@@ -153,6 +161,40 @@ check "formats query exits 1 when no backend can do it" bash -c "
   for t in bash dirname tr date; do ln -s \"\$(command -v \$t)\" \"\$MINBIN/\$t\"; done
   out=\$(env PATH=\"\$MINBIN\" '$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
   [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'not possible'"
+
+# --- codec probes -----------------------------------------------------------
+# A canned "magick -list format" from a stub ImageMagick: the probe must
+# trust the coder list, not the presence of the tool.
+PROBEBIN="$TMP/probebin"
+mkdir -p -- "$PROBEBIN"
+for t in bash dirname tr date; do ln -s "$(command -v $t)" "$PROBEBIN/$t"; done
+cat >"$PROBEBIN/magick" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -list ] && [ "$2" = format ]; then
+  printf '%s\n' '   Format  Module    Mode  Description' \
+    '      JPG* JPEG      rw-   JPEG stub' \
+    '      PNG* PNG       rw-   PNG stub' \
+    '     WEBP* WEBP      r--   WebP stub' \
+    '      GIF* GIF       rw+   GIF stub'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$PROBEBIN/magick"
+
+check "probe: a writable coder makes the conversion possible" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to png | grep -q 'jpg -> png: possible'"
+check "probe: a read-only coder is reported as cannot write" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to webp | grep -q 'webp coder is read-only'"
+check "probe: a missing coder beats tool presence" bash -c "
+  out=\$(env PATH='$PROBEBIN' '$EGOMAT' formats --from jpg --to avif 2>/dev/null); rc=\$?
+  [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'no avif coder here'"
+check "probe: the listing reports per-target encoding support" bash -c \
+  "env PATH='$PROBEBIN' '$EGOMAT' formats | grep -q 'Probed encoding support'"
+check "probe: the listing names targets with and without encoders" bash -c "
+  out=\$(env PATH='$PROBEBIN' '$EGOMAT' formats)
+  printf '%s' \"\$out\" | grep -q '^  png   ImageMagick' &&
+    printf '%s' \"\$out\" | grep -q '^  webp  none'"
 
 # --- shell completions -----------------------------------------------------
 check "help completion" "$EGOMAT" help completion

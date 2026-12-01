@@ -24,7 +24,7 @@ lib/egomat-tools.sh     backend discovery and image helpers
 lib/egomat-ui.sh        dialog helpers
 lib/egomat-convert.sh   conversion and resize engine
 lib/egomat-optimize.sh  optimization engine
-lib/egomat-menu.sh      assistant, usage, and format inventory
+lib/egomat-menu.sh      assistant, usage, and the formats report
 cmd/egomat-gui/         optional Go window and tray app
 share/                  desktop, file-manager, and shell-completion templates
 docs/                   user guides (this folder)

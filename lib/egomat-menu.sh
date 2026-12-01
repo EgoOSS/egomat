@@ -480,17 +480,22 @@ Options:
 Behaviour:
   With no options, lists the target formats ($EGOMAT_TARGETS) and which
   known conversion, optimisation, and dialog tools are present on this
-  machine. This is a tool inventory, not a probe: a tool being present
-  does not guarantee it can encode every listed target. Run "optimize"
-  or "convert" to see whether a concrete job works.
+  machine. The "Probed encoding support" table goes further than tool
+  presence: it reads ImageMagick's own coder list ("magick -list format")
+  and FFmpeg's encoder and muxer lists, so an installed tool that cannot
+  encode a target is reported as a gap for that target. The single-format
+  specialists (cwebp, avifenc, img2pdf) are their own codec, so their
+  presence is their probe. A probe is not a trial encode: run "convert"
+  with --dry-run first for a concrete job.
 
   With --from and --to, answers one exact conversion instead: whether it
   is possible with the tools installed here, which backend "convert"
   would attempt first, and the fallback backends it would consider in
   order, with the reason each one would or would not run. The report
   mirrors the backend order of "convert" (ImageMagick, then a format
-  specialist such as cwebp or avifenc, then FFmpeg) and is still a
-  presence check, not a codec probe. The two options belong together;
+  specialist such as cwebp or avifenc, then FFmpeg) and probes codec
+  support from the tools' own format lists rather than trusting tool
+  presence. The two options belong together;
   --to must be one of the target formats. The exit status is 0 when at
   least one backend could handle the conversion and 1 when none can, so
   scripts can check a pair before starting a batch.
@@ -519,9 +524,9 @@ Behaviour:
   readers, conversion and optimisation backends, the desktop dialog
   tools, the file-manager actions and shell completions, and the install
   paths of the running copy. Every problem is printed with a "next:"
-  line suggesting what to do about it. Like "formats", this is a
-  presence check, not a codec probe: an installed tool does not
-  guarantee that every format works. The report goes to standard
+  line suggesting what to do about it. This is a presence check, not a
+  codec probe: an installed tool does not guarantee that every format
+  works ("formats --from --to" probes codecs). The report goes to standard
   output. The exit status is 0 when everything required is present
   (optional pieces may be missing; they are suggestions) and 4 when a
   required component is missing, so scripts can use doctor as a health
@@ -1009,7 +1014,26 @@ cmd_formats() {
 
   printf 'Target formats: %s\n\n' "$EGOMAT_TARGETS"
 
-  printf 'Conversion backends:\n'
+  printf 'Probed encoding support (from codec lists, not trial encodes):\n'
+  local t enc
+  for t in $EGOMAT_TARGETS; do
+    enc=""
+    if im_can_write "$t"; then
+      enc="ImageMagick"
+    fi
+    case $t in
+      webp) if have cwebp;   then enc="${enc:+$enc, }cwebp";   fi ;;
+      avif) if have avifenc; then enc="${enc:+$enc, }avifenc"; fi ;;
+      pdf)  if have img2pdf; then enc="${enc:+$enc, }img2pdf"; fi ;;
+    esac
+    if ffmpeg_can_write "$t"; then
+      enc="${enc:+$enc, }ffmpeg"
+    fi
+    [ -n "$enc" ] || enc="none (no backend can encode $t here)"
+    printf '  %-5s %s\n' "$t" "$enc"
+  done
+
+  printf '\nConversion backends:\n'
   _fmt_row magick          'ImageMagick 7 (recommended)'
   _fmt_row convert         'ImageMagick 6'
   _fmt_row ffmpeg          'ffmpeg'
@@ -1048,8 +1072,7 @@ _fmt_row() {
 # doctor — check that this machine can run Egomat, with a suggested next
 # action for every problem. "ok" means checked and fine, "warn" a missing
 # optional piece (the run exits 0), and "FAIL" a missing required component
-# (the run exits 4). Like "formats", this is a presence check, not a codec
-# probe.
+# (the run exits 4). This is a presence check, not a codec probe.
 # ---------------------------------------------------------------------------
 _EGOMAT_DOC_FAILURES=0
 _EGOMAT_DOC_WARNINGS=0

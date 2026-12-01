@@ -32,8 +32,12 @@ it is possible with the tools installed here, which backend `convert` would
 attempt first, and the fallback backends it would consider in order with the
 reason each one would or would not run. The report mirrors the backend order
 of `convert` (ImageMagick, then a format specialist such as `cwebp` or
-`avifenc`, then FFmpeg) and, like the `formats` inventory, is a tool check,
-not a codec probe.
+`avifenc`, then FFmpeg) and probes codec support from the tools' own format
+lists (ImageMagick's `magick -list format`, FFmpeg's encoder, decoder, and
+muxer lists) instead of trusting tool presence. The plain `egomat formats`
+listing does the same in its "Probed encoding support" table, so an
+installed tool that cannot encode a target shows up as a gap. A probe is not
+a trial encode: run a one-file `--dry-run` first for a concrete job.
 
 Batches of more than one file prefix each per-file message with its position
 (`egomat: [3/12] photo.jpg -> photo.webp`) so long runs show where they are,
