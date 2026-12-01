@@ -29,8 +29,8 @@ Convert, resize, optimize, and inspect images from the terminal or from your
 file manager. Egomat is plain Bash (no build step) and delegates the actual
 image work to the tools you already have (ImageMagick, FFmpeg, `cwebp`,
 `jpegoptim`, and friends), so it never overwrites your originals by accident.
-An optional Go companion, `egomat-gui`, adds a small window and system-tray app
-on top of the same commands. It is maintained in its own repository.
+An optional Go companion, [`egomat-gui`](https://github.com/EgoOSS/egomat-gui),
+adds a small window and system-tray app on top of the same commands.
 
 ## Features
 

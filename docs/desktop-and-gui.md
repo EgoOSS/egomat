@@ -34,19 +34,22 @@ itself: every job is delegated to the installed `egomat` command, so conversion
 and optimization keep the same validation, backup, and replacement behavior as
 the command line.
 
-The companion is maintained separately in the `egomat-gui` repository. Build
-it from that repository's checkout (Go 1.23+):
+The companion is maintained separately in the
+[EgoOSS/egomat-gui repository](https://github.com/EgoOSS/egomat-gui). From an
+Egomat checkout, clone it beside Egomat and build it (Go 1.23+):
 
 ```sh
+git clone https://github.com/EgoOSS/egomat-gui.git ../egomat-gui
+cd ../egomat-gui
 mkdir -p build
 go build -o build/egomat-gui .
 ```
 
-Or install it alongside the CLI with `bash ./install.sh --gui`, which builds a
-sibling checkout at `../egomat-gui`. It places the binary at
-`~/.local/bin/egomat-gui` and adds an application-menu entry named
-**Egomat Tray**. The binary looks for `egomat` next to itself first, then on
-`PATH`, then at `~/.local/bin/egomat`.
+To install it alongside the CLI instead, run `bash ./install.sh --gui` from
+the Egomat checkout root. This builds the sibling checkout at `../egomat-gui`,
+places the binary at `~/.local/bin/egomat-gui`, and adds an application-menu
+entry named **Egomat Tray**. The binary looks for `egomat` next to itself
+first, then on `PATH`, then at `~/.local/bin/egomat`.
 
 The window offers:
 

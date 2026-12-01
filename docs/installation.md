@@ -5,10 +5,16 @@
 ## Before you install
 
 The installer runs local source and does not modify your shell startup files
-or start a service. The optional `--gui` build needs a sibling `egomat-gui`
-checkout; Go may download and compile that project's module dependencies.
-Run the installer from a checkout or release archive you trust, and read
-`install.sh` first.
+or start a service. The optional `--gui` build needs a sibling checkout of
+[EgoOSS/egomat-gui](https://github.com/EgoOSS/egomat-gui). From the Egomat
+checkout root, clone it beside Egomat:
+
+```sh
+git clone https://github.com/EgoOSS/egomat-gui.git ../egomat-gui
+```
+
+Go may download and compile its module dependencies. Run the installer from a
+checkout or release archive you trust, and read `install.sh` first.
 
 Egomat needs Bash 4.2 or newer and the usual GNU coreutils. The command itself
 has no build step. Building the optional GUI additionally needs Go 1.23 or
@@ -74,7 +80,8 @@ bash ./install.sh --gui
 `--no-freedesktop`, and `--no-app` skip the corresponding integrations, and
 `--no-completions` skips the Bash, Zsh, and Fish completions. The
 installer also accepts `--user` and `--system`. `--gui` additionally builds and
-installs the `egomat-gui` window and tray app, which needs Go 1.23 or newer; see
+installs the `egomat-gui` window and tray app, which needs Go 1.23 or newer and
+the sibling checkout described above; see
 [Desktop and GUI](desktop-and-gui.md#desktop-gui-and-tray).
 
 Re-running the installer with the same options upgrades or repairs an

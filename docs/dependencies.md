@@ -4,9 +4,9 @@
 
 Egomat requires Bash 4.2+ and common GNU/Linux command-line utilities. It does
 not bundle image encoders. Install only the backends you need; `egomat formats`
-shows which known commands are present. The optional `egomat-gui` app requires
-Go 1.23+ to build and the [Fyne](https://fyne.io) toolkit, which Go fetches
-when building.
+shows which known commands are present. The optional
+[`egomat-gui`](https://github.com/EgoOSS/egomat-gui) app requires Go 1.23+ to
+build and the [Fyne](https://fyne.io) toolkit, which Go fetches when building.
 
 | Task | Optional tools |
 | --- | --- |

@@ -15,7 +15,7 @@ set -o pipefail
 umask 022
 
 SRC=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-GUI_MODULE=github.com/alptekinege/egomat-gui
+GUI_MODULE=github.com/egooss/egomat-gui
 
 MODE=user
 PREFIX_ARG=""
