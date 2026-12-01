@@ -38,7 +38,9 @@ on top of the same commands.
   refusing up front when this machine has no backend for the target.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
-- **Inspect** any image with `egomat info`.
+- **Inspect** any image with `egomat info`: format, dimensions, megapixels,
+  aspect ratio, color space, bit depth, alpha, orientation, frames, and
+  size, as far as the installed readers can see.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear

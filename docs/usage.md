@@ -260,3 +260,31 @@ ImageMagick accepts its full geometry syntax. The FFmpeg fallback translates
 numeric width and height and `!`; modifiers such as `>`, `<`, `^`, and `%` may
 not be honored by that backend. Resize uses the same backend order as
 `convert` and the same `--verbose` backend report.
+
+## Info
+
+`egomat info` prints one block per file with the properties the installed
+readers expose (ImageMagick first, then FFmpeg's `ffprobe`), read from the
+image itself and never from the file name:
+
+```text
+photo.jpg
+  format      : jpg
+  pixels      : 640 480
+  megapixels  : 0.31
+  aspect      : 4:3
+  color space : sRGB
+  bit depth   : 8
+  alpha       : no
+  orientation : RightTop
+  frames      : 1
+  size        : 13887 (13.6 KiB)
+```
+
+Animated and timed images add a `duration` line next to their `frames`
+count, and `orientation` is shown only when the file states one (for
+example an EXIF rotation on a phone photo). Readers differ in what they
+can see, so a property no reader exposes is left out instead of guessed
+at; `--verbose` names the reader that reported each block. With more than
+one file, a `N file(s), SIZE total` line goes to standard error so the
+listing on standard output stays plain. `info` never modifies a file.
