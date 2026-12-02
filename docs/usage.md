@@ -278,12 +278,17 @@ photo.jpg
   alpha       : no
   orientation : RightTop
   frames      : 1
+  metadata    : exif: yes, icc: no, location: no
   size        : 13887 (13.6 KiB)
 ```
 
 Animated and timed images add a `duration` line next to their `frames`
 count, and `orientation` is shown only when the file states one (for
-example an EXIF rotation on a phone photo). Readers differ in what they
+example an EXIF rotation on a phone photo). When ImageMagick is the reader,
+a `metadata` line reports whether EXIF data, an embedded ICC profile, and
+EXIF location (GPS) data are present. It reports presence only: tag values
+are never printed, so camera details, coordinates, and other private
+fields cannot leak into the listing or logs. Readers differ in what they
 can see, so a property no reader exposes is left out instead of guessed
 at; `--verbose` names the reader that reported each block. With more than
 one file, a `N file(s), SIZE total` line goes to standard error so the

@@ -1189,6 +1189,43 @@ check "info reports the orientation the file states" bash -c \
 check "info omits orientation the file does not state" bash -c \
   "! '$EGOMAT' info '$TMP/photo.png' | grep -q 'orientation'"
 
+# --- info metadata presence --------------------------------------------------
+check "info reports no metadata for a plain image" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' | grep -q 'metadata .*: exif: no, icc: no, location: no'"
+# A hand-written EXIF block with a GPS IFD and a distinctive Make value: no
+# EXIF-capable writer is needed, and the value must never reach the output.
+{
+  printf '\377\330'
+  printf '\377\341\000\113'
+  printf 'Exif\000\000'
+  printf 'II\052\000\010\000\000\000'
+  printf '\002\000'
+  printf '\017\001\002\000\013\000\000\000\046\000\000\000'
+  printf '\045\210\004\000\001\000\000\000\061\000\000\000'
+  printf '\000\000\000\000'
+  printf 'SECRETMAKE\000'
+  printf '\001\000'
+  printf '\001\000\002\000\002\000\000\000\116\000\000\000'
+  printf '\000\000\000\000'
+  tail -c +3 "$TMP/photo.jpg"
+} >"$TMP/info-meta.jpg"
+check "info reports EXIF and location presence" bash -c \
+  "'$EGOMAT' info '$TMP/info-meta.jpg' | grep -q 'metadata .*: exif: yes, icc: .*, location: yes'"
+check "info never prints EXIF tag values" bash -c \
+  "! '$EGOMAT' info '$TMP/info-meta.jpg' 2>&1 | grep -q 'SECRETMAKE'"
+icc_profile=""
+for candidate in /usr/share/color/icc/colord/sRGB.icc \
+  /usr/share/color/icc/sRGB.icc /usr/share/color/icc/ghostscript/srgb.icc; do
+  if [ -f "$candidate" ]; then icc_profile=$candidate; break; fi
+done
+if [ -n "$icc_profile" ]; then
+  "$IM" -size 4x4 xc:red -profile "$icc_profile" "$TMP/info-icc.png" 2>/dev/null
+  check "info reports an embedded ICC profile" bash -c \
+    "'$EGOMAT' info '$TMP/info-icc.png' | grep -q 'metadata .*: exif: no, icc: yes, location: no'"
+else
+  echo "  skip ICC fixture (no sRGB ICC profile installed)"
+fi
+
 # --- info directories and totals --------------------------------------------
 check "info accepts --recursive" bash -c \
   "'$EGOMAT' info --recursive '$tree' | grep -q 'a.png'"

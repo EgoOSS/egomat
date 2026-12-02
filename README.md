@@ -39,8 +39,9 @@ adds a small window and system-tray app on top of the same commands.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
 - **Inspect** any image with `egomat info`: format, dimensions, megapixels,
-  aspect ratio, color space, bit depth, alpha, orientation, frames, and
-  size, as far as the installed readers can see.
+  aspect ratio, color space, bit depth, alpha, orientation, frames, metadata
+  presence (EXIF, ICC, location), and size, as far as the installed readers
+  can see. Values stay private: only presence is reported.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear

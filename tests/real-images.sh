@@ -158,7 +158,8 @@ check "info reports properties for a real photo" bash -c \
    grep -q 'pixels .*: ' '$TMP/info.txt' &&
    grep -q 'megapixels .*: ' '$TMP/info.txt' &&
    grep -q 'color space .*: ' '$TMP/info.txt' &&
-   grep -q 'bit depth .*: ' '$TMP/info.txt'"
+   grep -q 'bit depth .*: ' '$TMP/info.txt' &&
+   grep -q 'metadata .*: exif: \(yes\|no\), icc: \(yes\|no\), location: \(yes\|no\)' '$TMP/info.txt'"
 
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.

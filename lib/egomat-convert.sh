@@ -1345,6 +1345,11 @@ cmd_info() {
     [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
       printf '  %-11s : %s\n' duration \
         "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
+    # Presence only: egomat never prints EXIF, ICC, or GPS tag values, which
+    # can contain private information such as camera serials or coordinates.
+    [ -n "$EGOMAT_IMG_EXIF" ] &&
+      printf '  %-11s : exif: %s, icc: %s, location: %s\n' metadata \
+        "$EGOMAT_IMG_EXIF" "$EGOMAT_IMG_ICC" "$EGOMAT_IMG_LOCATION"
     printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     count=$((count + 1))
     ok=$((ok + 1))

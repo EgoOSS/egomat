@@ -449,7 +449,7 @@ EOF
 usage_info() {
   cat <<EOF
 $EGOMAT_NAME info — show image properties: format, dimensions, color,
-and size.
+metadata presence, and size.
 
 Usage:
   $EGOMAT_NAME info [options] FILE...
@@ -477,18 +477,21 @@ Behaviour:
   expose: the format read from the contents, pixel dimensions,
   megapixels, aspect ratio, color space, bit depth, alpha channel,
   orientation, frame count, duration for animated or timed images, and
-  the byte size. A property no reader can see is left out instead of
-  guessed at (orientation is shown only when the file states one), and
-  the format shown is read from the contents; a name that disagrees
-  gets a warning naming both. Files that are not readable are reported
-  on
-  stderr and skipped; a file that nothing here can open is reported as
-  not a readable image and counted as a failure. info never modifies a
-  file. A "N file(s), SIZE total" line goes to standard error when more
-  than one file is listed. As for the other
-  commands, exit status 1 means no input could be read and 3 means only
-  some could. Use "--" before file names that begin with a dash. Global
-  --quiet/--verbose go before the command, e.g.
+  the byte size. When ImageMagick reads the file, a "metadata" line
+  shows yes/no markers for EXIF data, an embedded ICC profile, and EXIF
+  location data. Only presence is reported: EXIF, ICC, and GPS tag
+  values are never printed, so nothing private leaks into a listing or
+  log. A property no reader can see is left out instead of guessed at;
+  orientation is shown only when the file states one, and the format
+  shown is read from the contents; a name that disagrees gets a warning
+  naming both. Files that are not readable are reported on stderr and
+  skipped; a file that nothing here can open is reported as not a
+  readable image and counted as a failure. info never modifies a file.
+  A "N file(s), SIZE total" line goes to standard error when more than
+  one file is listed. As for the other commands, exit status 1 means no
+  input could be read and 3 means only some could. Use "--" before file
+  names that begin with a dash. Global --quiet/--verbose go before the
+  command, e.g.
   "$EGOMAT_NAME --verbose info photo.png".
 
 Examples:
