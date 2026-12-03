@@ -484,14 +484,18 @@ Behaviour:
   log. A property no reader can see is left out instead of guessed at;
   orientation is shown only when the file states one, and the format
   shown is read from the contents; a name that disagrees gets a warning
-  naming both. Files that are not readable are reported on stderr and
-  skipped; a file that nothing here can open is reported as not a
+  naming both. With more than one file the blocks become a compact
+  table instead: a header line, one row per readable file with name,
+  format, pixels (WIDTHxHEIGHT), and size, and a "N file(s), SIZE
+  total" line at the end. A value the readers do not report shows as
+  "-", and the table on standard output is only data: a file that
+  cannot be read gets no row, and every error, including dimensions no
+  reader reports, goes to standard error. --quiet omits the total
+  line. A file that nothing here can open is reported as not a
   readable image and counted as a failure. info never modifies a file.
-  A "N file(s), SIZE total" line goes to standard error when more than
-  one file is listed. As for the other commands, exit status 1 means no
-  input could be read and 3 means only some could. Use "--" before file
-  names that begin with a dash. Global --quiet/--verbose go before the
-  command, e.g.
+  As for the other commands, exit status 1 means no input could be read
+  and 3 means only some could. Use "--" before file names that begin
+  with a dash. Global --quiet/--verbose go before the command, e.g.
   "$EGOMAT_NAME --verbose info photo.png".
 
 Examples:

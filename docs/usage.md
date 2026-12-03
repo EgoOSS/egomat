@@ -290,6 +290,21 @@ EXIF location (GPS) data are present. It reports presence only: tag values
 are never printed, so camera details, coordinates, and other private
 fields cannot leak into the listing or logs. Readers differ in what they
 can see, so a property no reader exposes is left out instead of guessed
-at; `--verbose` names the reader that reported each block. With more than
-one file, a `N file(s), SIZE total` line goes to standard error so the
-listing on standard output stays plain. `info` never modifies a file.
+at; `--verbose` names the reader that reported each block. `info` never
+modifies a file.
+
+With more than one file the blocks become a compact table instead: one
+row per readable file with its name, format, dimensions, and size, and
+a total line with the total bytes:
+
+```text
+file         format  pixels     size
+holiday.jpg  jpg     640x480    13887 (13.6 KiB)
+scan.png     png     2480x3508  481231 (470.0 KiB)
+2 file(s), 495118 (483.5 KiB) total
+```
+
+A value the readers do not report shows as `-`, and the table on
+standard output is only data: a file that cannot be read gets no row,
+and every error, including dimensions no reader reports, goes to
+standard error. `--quiet` omits the total line.

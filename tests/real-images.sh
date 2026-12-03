@@ -161,6 +161,14 @@ check "info reports properties for a real photo" bash -c \
    grep -q 'bit depth .*: ' '$TMP/info.txt' &&
    grep -q 'metadata .*: exif: \(yes\|no\), icc: \(yes\|no\), location: \(yes\|no\)' '$TMP/info.txt'"
 
+# Several real photos in one run are listed as one compact table with a
+# total line, and the table on stdout is only data.
+check "info lists real images as a compact table" bash -c \
+  "bash '$EGOMAT' info --recursive '$TMP/input' '$TMP/converted/png' >'$TMP/info-table.txt' &&
+   grep -q '^file  *format  *pixels  *size' '$TMP/info-table.txt' &&
+   grep -q ' total$' '$TMP/info-table.txt' &&
+   [ \"\$(grep -c '[0-9]x[0-9]' '$TMP/info-table.txt')\" -ge 2 ]"
+
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.
 avif_rw=0

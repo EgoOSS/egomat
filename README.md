@@ -41,7 +41,8 @@ adds a small window and system-tray app on top of the same commands.
 - **Inspect** any image with `egomat info`: format, dimensions, megapixels,
   aspect ratio, color space, bit depth, alpha, orientation, frames, metadata
   presence (EXIF, ICC, location), and size, as far as the installed readers
-  can see. Values stay private: only presence is reported.
+  can see. Values stay private: only presence is reported. Several files
+  are listed as one compact table with a total; errors stay on stderr.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear

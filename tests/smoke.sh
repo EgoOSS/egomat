@@ -1242,6 +1242,49 @@ check "info directory without --recursive is refused" bash -c \
 check "info refusal suggests --recursive" bash -c \
   "'$EGOMAT' info '$tree' 2>&1 | grep -q 'use --recursive'"
 
+# --- info multi-file table ---------------------------------------------------
+# More than one input is listed as one compact table; a single input keeps
+# the detailed block. The table on stdout is only data: errors, including
+# dimensions no reader reports, go to stderr.
+check "multi-file info prints a table header" bash -c \
+  '"$1" info "$2" "$3" | grep -q "^file  *format  *pixels  *size"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "multi-file info prints one row per file" bash -c \
+  '[ "$("$1" info "$2" "$3" | grep -c "640x480")" -eq 2 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "single-file info prints a block, not a table" bash -c \
+  '! "$1" info "$2" | grep -q "^file "' _ "$EGOMAT" "$TMP/photo.png"
+check "multi-file table totals the bytes" bash -c \
+  'sum=$(( $(stat -c %s -- "$2") + $(stat -c %s -- "$3") )) &&
+   "$1" info "$2" "$3" | grep -q "^2 file(s), $sum ("' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "quiet multi-file table keeps the rows and drops the total" bash -c \
+  'out=$("$1" info --quiet "$2" "$3") &&
+   printf "%s\n" "$out" | grep -q "640x480" &&
+   ! printf "%s\n" "$out" | grep -q "total"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "multi-file table keeps errors off the table" bash -c \
+  '"$1" info "$2" "$3" >"$4/info-table.txt" 2>"$4/info-table.err"; [ $? -eq 3 ] &&
+   grep -q "640x480" "$4/info-table.txt" &&
+   ! grep -q "egomat:" "$4/info-table.txt" &&
+   grep -q "no-such.png" "$4/info-table.err"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP"
+# A file with a valid signature but no decodable body: the row shows "-" for
+# its dimensions and the reason is a stderr warning, never a table cell.
+{ head -c 8 "$TMP/photo.png"; printf 'not really a png body'; } >"$TMP/info-broken.png"
+check "multi-file table marks missing dimensions with -" bash -c \
+  '"$1" info "$2" "$3" >"$4" 2>"$5" &&
+   grep -q "info-broken.png  *png  *-" "$4" &&
+   grep -q "cannot read dimensions" "$5" &&
+   ! grep -q "cannot read" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/info-broken.png" \
+    "$TMP/info-broken.txt" "$TMP/info-broken.err"
+# A newline in a name must not split a row: the tree holds five images, so
+# the table is a header, five rows, and the total line.
+check "multi-file table keeps a newline name on one row" bash -c \
+  '[ "$("$1" info --recursive "$2" | wc -l)" -eq 7 ]' \
+  _ "$EGOMAT" "$tree"
+
 # The documented exit contract applies to info too: it reads inputs, so a
 # batch where nothing could be read is a failure and a partial batch is 3.
 check "info exits 1 when every input is missing" bash -c \

@@ -1296,7 +1296,13 @@ cmd_info() {
   # egomat_img_props may need a wildcard-free IM source name (see
   # im_safe_source).
   egomat_install_temp_traps
-  local f fmt sz count=0 total=0 ok=0 failed=0 in_format irc
+  # More than one input is listed as one compact table; a single input
+  # keeps the full block of properties.
+  local table=0
+  [ ${#EGOMAT_INPUT_FILES[@]} -gt 1 ] && table=1
+  local f fmt sz px i count=0 total=0 ok=0 failed=0 in_format irc
+  local w_file=4 w_format=6 w_pixels=6
+  local -a row_file=() row_format=() row_pixels=() row_size=()
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       log_warn "not a readable file: $f"
@@ -1318,46 +1324,79 @@ cmd_info() {
       log_verbose "properties read by $EGOMAT_IMG_READER"
     fmt=$in_format
     sz=$(fsize "$f")
-    printf '%s\n' "$(sanitize_display "$f")"
-    printf '  %-11s : %s\n' format "$(sanitize_display "${fmt:-unknown}")"
-    if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
-      printf '  %-11s : %s\n' pixels "$EGOMAT_IMG_W $EGOMAT_IMG_H"
-      printf '  %-11s : %s\n' megapixels \
-        "$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
-      printf '  %-11s : %s\n' aspect \
-        "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+    if [ "$table" -eq 1 ]; then
+      # One compact row: name, format, dimensions, size. A value the
+      # readers do not report is "-", and a dimension error is reported
+      # on stderr, so the table on stdout stays clean data.
+      px=-
+      if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+        px="${EGOMAT_IMG_W}x${EGOMAT_IMG_H}"
+      else
+        log_warn "cannot read dimensions: $f"
+      fi
+      row_file+=("$(sanitize_display "$f")")
+      row_format+=("$(sanitize_display "${fmt:--}")")
+      row_pixels+=("$px")
+      row_size+=("$sz ($(human "$sz"))")
     else
-      printf '  %-11s : %s\n' pixels unknown
+      printf '%s\n' "$(sanitize_display "$f")"
+      printf '  %-11s : %s\n' format "$(sanitize_display "${fmt:-unknown}")"
+      if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+        printf '  %-11s : %s\n' pixels "$EGOMAT_IMG_W $EGOMAT_IMG_H"
+        printf '  %-11s : %s\n' megapixels \
+          "$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+        printf '  %-11s : %s\n' aspect \
+          "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+      else
+        printf '  %-11s : %s\n' pixels unknown
+      fi
+      # A property no reader exposes is left out, never guessed at.
+      [ -n "$EGOMAT_IMG_COLOR" ] &&
+        printf '  %-11s : %s\n' "color space" \
+          "$(sanitize_display "$EGOMAT_IMG_COLOR")"
+      [ -n "$EGOMAT_IMG_DEPTH" ] &&
+        printf '  %-11s : %s\n' "bit depth" "$EGOMAT_IMG_DEPTH"
+      [ -n "$EGOMAT_IMG_ALPHA" ] &&
+        printf '  %-11s : %s\n' alpha "$EGOMAT_IMG_ALPHA"
+      [ -n "$EGOMAT_IMG_ORIENT" ] &&
+        printf '  %-11s : %s\n' orientation \
+          "$(sanitize_display "$EGOMAT_IMG_ORIENT")"
+      [ -n "$EGOMAT_IMG_FRAMES" ] &&
+        printf '  %-11s : %s\n' frames "$EGOMAT_IMG_FRAMES"
+      [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
+        printf '  %-11s : %s\n' duration \
+          "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
+      # Presence only: egomat never prints EXIF, ICC, or GPS tag values, which
+      # can contain private information such as camera serials or coordinates.
+      [ -n "$EGOMAT_IMG_EXIF" ] &&
+        printf '  %-11s : exif: %s, icc: %s, location: %s\n' metadata \
+          "$EGOMAT_IMG_EXIF" "$EGOMAT_IMG_ICC" "$EGOMAT_IMG_LOCATION"
+      printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     fi
-    # A property no reader exposes is left out, never guessed at.
-    [ -n "$EGOMAT_IMG_COLOR" ] &&
-      printf '  %-11s : %s\n' "color space" \
-        "$(sanitize_display "$EGOMAT_IMG_COLOR")"
-    [ -n "$EGOMAT_IMG_DEPTH" ] &&
-      printf '  %-11s : %s\n' "bit depth" "$EGOMAT_IMG_DEPTH"
-    [ -n "$EGOMAT_IMG_ALPHA" ] &&
-      printf '  %-11s : %s\n' alpha "$EGOMAT_IMG_ALPHA"
-    [ -n "$EGOMAT_IMG_ORIENT" ] &&
-      printf '  %-11s : %s\n' orientation \
-        "$(sanitize_display "$EGOMAT_IMG_ORIENT")"
-    [ -n "$EGOMAT_IMG_FRAMES" ] &&
-      printf '  %-11s : %s\n' frames "$EGOMAT_IMG_FRAMES"
-    [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
-      printf '  %-11s : %s\n' duration \
-        "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
-    # Presence only: egomat never prints EXIF, ICC, or GPS tag values, which
-    # can contain private information such as camera serials or coordinates.
-    [ -n "$EGOMAT_IMG_EXIF" ] &&
-      printf '  %-11s : exif: %s, icc: %s, location: %s\n' metadata \
-        "$EGOMAT_IMG_EXIF" "$EGOMAT_IMG_ICC" "$EGOMAT_IMG_LOCATION"
-    printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     count=$((count + 1))
     ok=$((ok + 1))
     total=$((total + sz))
   done
-  # The total goes to stderr so that stdout stays a plain per-file listing.
-  if [ "$count" -gt 1 ] && [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
-    log_info "$count file(s), $(human "$total") total"
+  # The table is printed last so its columns can be as wide as the
+  # widest value: one row per readable file, then the total line. A
+  # file that could not be read gets no row; its message is on stderr.
+  if [ "$table" -eq 1 ] && [ "$count" -gt 0 ]; then
+    for i in "${!row_file[@]}"; do
+      [ "${#row_file[i]}" -gt "$w_file" ] && w_file=${#row_file[i]}
+      [ "${#row_format[i]}" -gt "$w_format" ] && w_format=${#row_format[i]}
+      [ "${#row_pixels[i]}" -gt "$w_pixels" ] && w_pixels=${#row_pixels[i]}
+    done
+    printf '%-*s  %-*s  %-*s  %s\n' \
+      "$w_file" file "$w_format" format "$w_pixels" pixels size
+    for i in "${!row_file[@]}"; do
+      printf '%-*s  %-*s  %-*s  %s\n' \
+        "$w_file" "${row_file[i]}" "$w_format" "${row_format[i]}" \
+        "$w_pixels" "${row_pixels[i]}" "${row_size[i]}"
+    done
+    # The total line is part of the table; --quiet keeps only the rows.
+    if [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
+      printf '%d file(s), %s (%s) total\n' "$count" "$total" "$(human "$total")"
+    fi
   fi
   # Same exit contract as the commands that write files: all inputs
   # unreadable is a failure, some unreadable a partial failure.
