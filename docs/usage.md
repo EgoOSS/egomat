@@ -308,3 +308,92 @@ A value the readers do not report shows as `-`, and the table on
 standard output is only data: a file that cannot be read gets no row,
 and every error, including dimensions no reader reports, goes to
 standard error. `--quiet` omits the total line.
+
+### JSON output
+
+`egomat info --json` prints one JSON document instead of the block or table,
+for scripts and other tools (the companion window reads the same document).
+The document is the only thing on standard output: every message, warning,
+and error goes to standard error, so
+`egomat info --json --recursive photos/ >report.json` always leaves a clean
+file. The exit codes are the same as for the text listing: 1 when no input
+could be read, 3 when only some could.
+
+```json
+{
+  "schema": "egomat.info/1",
+  "egomat_version": "1.0.0",
+  "files": [
+    {
+      "path": "photo.jpg",
+      "readable": true,
+      "error": null,
+      "format": "jpg",
+      "bytes": 13887,
+      "width": 640,
+      "height": 480,
+      "megapixels": 0.31,
+      "aspect": "4:3",
+      "color_space": "sRGB",
+      "bit_depth": 8,
+      "alpha": "no",
+      "orientation": "RightTop",
+      "frames": 1,
+      "duration": null,
+      "metadata": {"exif": "yes", "icc": "no", "location": "no"},
+      "reader": "ImageMagick"
+    }
+  ],
+  "summary": {
+    "inputs": 1,
+    "readable": 1,
+    "failed": 0,
+    "skipped_inputs": 0,
+    "bytes": 13887
+  }
+}
+```
+
+There is one object per input, in input order. Unlike the text listing, an
+input that cannot be read still gets its object (`"readable": false` with an
+`"error"`), so every input can be matched to its result. A file skipped as a
+non-image by `--recursive` is not an input at all and is only counted in
+`summary.skipped_inputs`, whose other numbers are the object count, the
+readable and failed counts, and the total bytes of the readable inputs.
+
+Every object always carries the same keys, and a property no reader reports
+is `null` — never guessed at, and never missing:
+
+| Key | Type | Meaning |
+| --- | ---- | ------- |
+| `path` | string | The input exactly as given on the command line or in the file list. |
+| `readable` | `true`/`false` | Whether this machine could read the input as an image. |
+| `error` | string or null | Why the input failed: `not a readable file` or `not a readable image`. |
+| `format` | string or null | The format read from the contents, never from the name. |
+| `bytes` | number or null | Size of the input in bytes. |
+| `width`, `height` | number or null | Pixel dimensions. |
+| `megapixels` | number or null | Width x height in megapixels, rounded to two decimals. |
+| `aspect` | string or null | The reduced ratio, for example `4:3`. |
+| `color_space` | string or null | Color space, named by the reader. |
+| `bit_depth` | number or null | Bits per channel. |
+| `alpha` | `yes`/`no`/null | Whether an alpha channel is present. |
+| `orientation` | string or null | The orientation the file states, only when it states one. |
+| `frames` | number or null | Frame count. |
+| `duration` | number or null | Duration in seconds, for animated or timed images. |
+| `metadata` | object | Presence only: `exif`, `icc`, and `location`, each `yes`/`no`/null. No tag value is ever read into the document. |
+| `reader` | `ImageMagick`/`ffprobe`/null | Which reader reported the properties. |
+
+Names are JSON-escaped rather than stripped: the document shows the exact
+input text, and whatever a name holds — a newline, a quote, a control
+character, a byte that is not valid UTF-8 — the document stays valid UTF-8
+JSON with no escape sequence left in it.
+
+The schema version is `egomat.info/1`. Within version 1 the keys, their
+types, and their units do not change; a change to any of them publishes a
+new version, so a reader of version 1 never sees an unexpected key. `--quiet`
+changes nothing in the document.
+
+```sh
+egomat info --json --recursive photos/ |
+  jq -r '.files[] | select(.readable) | "\(.path) \(.width)x\(.height)"'
+```

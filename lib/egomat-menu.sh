@@ -468,6 +468,8 @@ Options:
                        several lists may be given; standard input can be
                        listed once
       --files-from0 FILE like --files-from, but NUL-separated
+      --json            print one JSON document for scripts instead of
+                       the text block or table (see below)
       --quiet           print only errors (no total line)
       --verbose         print backend decisions and errors
   -h, --help           show this help and exit
@@ -498,12 +500,34 @@ Behaviour:
   with a dash. Global --quiet/--verbose go before the command, e.g.
   "$EGOMAT_NAME --verbose info photo.png".
 
+  With --json, standard output is a single JSON document and nothing
+  else: the schema version, one object per input in input order, and a
+  summary with the input, readable, failed, and skipped-input counts
+  and the total bytes. Every message, warning, and error still goes to
+  standard error. Each object always carries the same keys: path (the
+  input exactly as given), readable (true or false), error (null, or
+  the reason when readable is false), format, bytes, width, height,
+  megapixels, aspect, color_space, bit_depth, alpha, orientation,
+  frames, duration (seconds), metadata ({exif, icc, location}, each
+  "yes", "no", or null), and reader. A property no reader reports is
+  null, never guessed at and never missing. Unlike the text table, an
+  input that cannot be read still gets its object, so every input can
+  be matched to its result. Names are JSON-escaped rather than
+  stripped: the document shows the exact input text and, whatever the
+  name holds, stays valid UTF-8 JSON with no control character in it.
+  The schema version is "egomat.info/1"; within version 1 the keys,
+  types, and units do not change, and any change to them publishes a
+  new version. The full schema is documented in docs/usage.md. --json
+  output is unaffected by --quiet.
+
 Examples:
   $EGOMAT_NAME info photo.png
   $EGOMAT_NAME info -- shot.png
   $EGOMAT_NAME info *.jpg
   $EGOMAT_NAME info --recursive photos/
   $EGOMAT_NAME info --quiet --recursive photos/
+  $EGOMAT_NAME info --json photo.png
+  $EGOMAT_NAME info --json --recursive photos/ >report.json
   $EGOMAT_NAME info -- -odd-image.png
   $EGOMAT_NAME info --files-from list.txt
   $EGOMAT_NAME help info

@@ -169,6 +169,14 @@ check "info lists real images as a compact table" bash -c \
    grep -q ' total$' '$TMP/info-table.txt' &&
    [ \"\$(grep -c '[0-9]x[0-9]' '$TMP/info-table.txt')\" -ge 2 ]"
 
+# --json reports the same facts as one document per run: one object per
+# input, with the real sample names (spaces and a leading dash) escaped.
+check "info --json reports real photos" bash -c \
+  "bash '$EGOMAT' info --json --recursive '$TMP/input' >'$TMP/info.json' &&
+   grep -q '\"schema\": \"egomat.info/1\"' '$TMP/info.json' &&
+   grep -q '\"format\": \"jpg\"' '$TMP/info.json' &&
+   grep -q 'photo with spaces.jpg' '$TMP/info.json'"
+
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.
 avif_rw=0

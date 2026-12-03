@@ -91,7 +91,7 @@ _egomat() {
               --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress
               --quiet --verbose -h --help) ;;
       info)
-        opts=(--recursive --files-from --files-from0 --quiet --verbose
+        opts=(--recursive --files-from --files-from0 --json --quiet --verbose
               -h --help) ;;
       formats)
         opts=(--from --to -h --help) ;;

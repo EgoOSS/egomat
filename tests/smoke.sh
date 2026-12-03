@@ -1301,6 +1301,117 @@ if [ "$(id -u)" -ne 0 ]; then
     _ "$TMP/photo.png" "$TMP/unreadable.png" "$EGOMAT"
 fi
 
+# --- info JSON -------------------------------------------------------------
+# --json prints one JSON document for scripts: a schema version, one stable
+# object per input in input order, and the summary counts. Messages stay on
+# stderr, so standard output is only data.
+check "info --json names the schema version" bash -c \
+  '"$1" info --json "$2" | grep -q "\"schema\": \"egomat.info/1\""' \
+  _ "$EGOMAT" "$TMP/photo.png"
+check "info --json prints one object per input" bash -c \
+  '[ "$("$1" info --json "$2" "$3" | grep -c "\"path\":")" -eq 2 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "info --json reports the properties" bash -c \
+  '"$1" info --json "$2" >"$3" &&
+   grep -q "\"format\": \"png\"" "$3" &&
+   grep -q "\"width\": 640" "$3" &&
+   grep -q "\"height\": 480" "$3" &&
+   grep -q "\"megapixels\": 0.31" "$3" &&
+   grep -q "\"aspect\": \"4:3\"" "$3"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/info-one.json"
+check "info --json leaves unknown properties as null" bash -c \
+  '"$1" info --json "$2" | grep -q "\"orientation\": null"' \
+  _ "$EGOMAT" "$TMP/photo.png"
+# A file with a valid signature but no decodable body: the dimensions are
+# null in the object and the reason is a stderr warning, never lost.
+check "info --json marks unreadable dimensions as null" bash -c \
+  '"$1" info --json "$2" >"$3" 2>"$4" &&
+   grep -q "\"width\": null" "$3" &&
+   grep -q "cannot read dimensions" "$4"' \
+  _ "$EGOMAT" "$TMP/info-broken.png" "$TMP/info-broken.json" \
+    "$TMP/info-broken-json.err"
+# Every input gets exactly one object, including one that cannot be read,
+# so a script can match each input to its result.
+check "info --json gives every input an object, even a failure" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   [ "$(grep -c "\"path\":" "$4")" -eq 2 ] &&
+   grep -q "\"readable\": false" "$4" &&
+   grep -q "\"error\": \"not a readable image\"" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$ident/junk.jpg" "$TMP/info-mixed.json"
+check "info --json reports a missing input as not a readable file" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   grep -q "\"error\": \"not a readable file\"" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP/info-missing.json"
+check "info --json counts inputs and failures" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   grep -q "\"inputs\": 2" "$4" &&
+   grep -q "\"readable\": 1" "$4" &&
+   grep -q "\"failed\": 1" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP/info-counts.json"
+check "info --json totals the bytes" bash -c \
+  'sum=$(( $(stat -c %s -- "$2") + $(stat -c %s -- "$3") )) &&
+   [ "$("$1" info --json "$2" "$3" | grep -c "\"bytes\": $sum")" -eq 1 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+# The document is the only thing on stdout: a name that disagrees with its
+# contents warns on stderr and leaves stdout clean data.
+check "info --json keeps messages off standard output" bash -c \
+  '"$1" info --json "$2" >"$3" 2>"$4" &&
+   grep -q "\"schema\"" "$3" &&
+   ! grep -q "egomat:" "$3" &&
+   grep -q "contents are png" "$4"' \
+  _ "$EGOMAT" "$ident/mis.jpg" "$TMP/info-clean.json" "$TMP/info-clean.err"
+# A name with a newline, a quote, and a backslash must appear as JSON
+# escapes: the document shows the exact name, and no control character or
+# half-escape reaches whoever reads it.
+weird="$TMP/$(printf 'a\nb')\"q\"\\c.png"
+cp -- "$TMP/photo.png" "$weird"
+check "info --json escapes hostile file names" bash -c \
+  '"$1" info --json "$2" | grep -F -q -- "$3"' \
+  _ "$EGOMAT" "$weird" 'a\nb\"q\"\\c.png'
+mkdir -p -- "$TMP/badnames"
+check "info --json escapes a name that is not valid UTF-8" bash -c \
+  'cp -- "$2" "$3/$(printf "bad\233name.png")" &&
+   "$1" info --json "$3" --recursive | grep -F -q -- "bad\\u009bname.png"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/badnames"
+check "info --json keeps a UTF-8 name intact" bash -c \
+  'cp -- "$2" "$3/çay ☕.png" &&
+   "$1" info --json "$3" --recursive | grep -F -q -- "çay ☕.png"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/badnames"
+check "help info documents --json" bash -c \
+  "'$EGOMAT' help info | grep -q -- '--json'"
+check "bash completion suggests --json" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat info --js); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--json* ]]"
+# The document parses as JSON and every object carries exactly the
+# documented keys: the shape scripts rely on. python3 is optional here.
+if command -v python3 >/dev/null 2>&1; then
+  cat >"$TMP/jsoncheck.py" <<'EOF'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["schema"] == "egomat.info/1", doc
+assert len(doc["files"]) == int(sys.argv[2]), doc
+keys = ["path", "readable", "error", "format", "bytes", "width", "height",
+        "megapixels", "aspect", "color_space", "bit_depth", "alpha",
+        "orientation", "frames", "duration", "metadata", "reader"]
+for obj in doc["files"]:
+    assert sorted(obj) == sorted(keys), obj
+    assert sorted(obj["metadata"]) == ["exif", "icc", "location"], obj
+summary = doc["summary"]
+assert summary["inputs"] == len(doc["files"]), summary
+assert summary["readable"] + summary["failed"] == summary["inputs"], summary
+assert summary["bytes"] == sum(o["bytes"] or 0 for o in doc["files"]), summary
+EOF
+  check "info --json is a valid document with one object per input" bash -c \
+    '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+     python3 "$5" "$4" 2' \
+    _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" \
+      "$TMP/info-parse.json" "$TMP/jsoncheck.py"
+else
+  echo " skip JSON parse check (python3 not installed)"
+fi
+
 # --- menu entry points -----------------------------------------------------
 check "menu convert" "$EGOMAT" menu convert webp "$TMP/photo.png"
 check "menu optimize" "$EGOMAT" menu optimize light "$TMP/photo.png"

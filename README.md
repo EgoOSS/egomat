@@ -43,6 +43,8 @@ adds a small window and system-tray app on top of the same commands.
   presence (EXIF, ICC, location), and size, as far as the installed readers
   can see. Values stay private: only presence is reported. Several files
   are listed as one compact table with a total; errors stay on stderr.
+  `egomat info --json` reports the same facts as one versioned JSON object
+  per input, for scripts.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear
@@ -81,7 +83,7 @@ For a system install, the GUI build, updating, and uninstalling, see
 | Guide | What it covers |
 | --- | --- |
 | [Installation](docs/installation.md) | Prerequisites, user/system installs, `--gui`, updating, uninstalling. |
-| [Usage](docs/usage.md) | `convert`, `optimize`, `resize`, `info`, folders, file lists, exit codes. |
+| [Usage](docs/usage.md) | `convert`, `optimize`, `resize`, `info`, folders, file lists, JSON output, exit codes. |
 | [Optimization](docs/optimization.md) | How it decides to keep a result and what each level does. |
 | [Desktop and GUI](docs/desktop-and-gui.md) | File-manager actions and the optional tray app. |
 | [Dependencies](docs/dependencies.md) | Which encoder/optimizer tools do what. |

@@ -92,7 +92,7 @@ _egomat_complete() {
       resize)
         opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       info)
-        opts="--recursive --files-from --files-from0 --quiet --verbose -h --help" ;;
+        opts="--recursive --files-from --files-from0 --json --quiet --verbose -h --help" ;;
       formats)
         opts="--from --to -h --help" ;;
       install)

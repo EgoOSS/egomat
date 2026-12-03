@@ -87,6 +87,17 @@ _img_name_ok() {
   [ "${#1}" -le 32 ]
 }
 
+# Clear the EGOMAT_IMG_* properties. Every input starts from an empty set:
+# a property no reader reports for this image must never be left over from
+# the previous one.
+egomat_img_props_reset() {
+  EGOMAT_IMG_W=""; EGOMAT_IMG_H=""; EGOMAT_IMG_DEPTH=""
+  EGOMAT_IMG_ALPHA=""; EGOMAT_IMG_COLOR=""; EGOMAT_IMG_ORIENT=""
+  EGOMAT_IMG_FRAMES=""; EGOMAT_IMG_DURATION_CS=""
+  EGOMAT_IMG_EXIF=""; EGOMAT_IMG_ICC=""; EGOMAT_IMG_LOCATION=""
+  EGOMAT_IMG_READER=""
+}
+
 # Fill the EGOMAT_IMG_* properties for one image file from the readers that
 # can open it: ImageMagick first (one "identify -format" pass per frame that
 # also counts frames and sums the frame delays), then ffprobe. The file is
@@ -101,11 +112,7 @@ egomat_img_props() {
   # GPS IFD pointer (%[exif:GPSInfo]) when location data is present; both are
   # scalar, so they cannot break the newline-per-frame parsing below.
   local _fmt='%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T|%[profiles]|%[exif:GPSInfo]\n'
-  EGOMAT_IMG_W=""; EGOMAT_IMG_H=""; EGOMAT_IMG_DEPTH=""
-  EGOMAT_IMG_ALPHA=""; EGOMAT_IMG_COLOR=""; EGOMAT_IMG_ORIENT=""
-  EGOMAT_IMG_FRAMES=""; EGOMAT_IMG_DURATION_CS=""
-  EGOMAT_IMG_EXIF=""; EGOMAT_IMG_ICC=""; EGOMAT_IMG_LOCATION=""
-  EGOMAT_IMG_READER=""
+  egomat_img_props_reset
   safe_path_to _p "$_p"
   im_safe_source "$_p"
   _p=$EGOMAT_IM_SOURCE

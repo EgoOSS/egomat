@@ -289,6 +289,125 @@ sanitize_display() {
     LC_ALL=C sed 's/\xc2[\x80-\x9f]//g'
 }
 
+# ---------------------------------------------------------------------------
+# JSON output. `info --json` prints one JSON document on standard output;
+# these helpers turn values into JSON text so a file name can never break
+# the document or rewrite a terminal that shows it.
+# ---------------------------------------------------------------------------
+
+# Assign to $1 the JSON string body of $2: the exact text of the value with
+# quote, backslash, and control characters escaped, ready to sit between the
+# quotes of a JSON string. Control characters are escaped here instead of
+# stripped (compare sanitize_display), so the reported name keeps its exact
+# text while no escape sequence can reach a terminal through the output.
+# Bytes that are not part of a well-formed UTF-8 sequence are escaped as
+# \u00XX (their Latin-1 reading), and the UTF-8 C1 controls U+0080-U+009F
+# the same way, so whatever the name holds the document stays valid UTF-8
+# JSON and carries no control character.
+json_str_to() {
+  local LC_ALL=C
+  local _var=$1 _s=${2-}
+  local _out='' _i=0 _n _j _len _cp _nb _hex _ok _c
+  _n=${#_s}
+  while [ "$_i" -lt "$_n" ]; do
+    _c=${_s:_i:1}
+    case $_c in
+      '"') _out+='\"'; _i=$((_i + 1)); continue ;;
+      \\) _out+='\\'; _i=$((_i + 1)); continue ;;
+      $'\b') _out+='\b'; _i=$((_i + 1)); continue ;;
+      $'\t') _out+='\t'; _i=$((_i + 1)); continue ;;
+      $'\n') _out+='\n'; _i=$((_i + 1)); continue ;;
+      $'\f') _out+='\f'; _i=$((_i + 1)); continue ;;
+      $'\r') _out+='\r'; _i=$((_i + 1)); continue ;;
+    esac
+    printf -v _cp '%d' "'$_c"
+    [ "$_cp" -lt 0 ] && _cp=$((_cp + 256))
+    # Plain printable ASCII passes through unchanged.
+    if [ "$_cp" -ge 32 ] && [ "$_cp" -lt 127 ]; then
+      _out+=$_c
+      _i=$((_i + 1))
+      continue
+    fi
+    # Anything else is either a well-formed UTF-8 sequence or a stray byte.
+    _len=0
+    if [ "$_cp" -ge 194 ] && [ "$_cp" -le 244 ]; then
+      if [ "$_cp" -lt 224 ]; then _len=2
+      elif [ "$_cp" -lt 240 ]; then _len=3
+      else _len=4
+      fi
+    fi
+    _ok=0
+    if [ "$_len" -gt 0 ] && [ $((_i + _len)) -le "$_n" ]; then
+      _ok=1
+      for ((_j = 1; _j < _len; _j++)); do
+        printf -v _nb '%d' "'${_s:$((_i + _j)):1}"
+        [ "$_nb" -lt 0 ] && _nb=$((_nb + 256))
+        if [ "$_nb" -lt 128 ] || [ "$_nb" -gt 191 ]; then
+          _ok=0
+          break
+        fi
+        # The lead bytes with a restricted second byte: no overlong E0/F0
+        # forms and no UTF-16 surrogates, so only real characters pass.
+        if [ "$_j" -eq 1 ]; then
+          case $_cp in
+            224) [ "$_nb" -ge 160 ] || _ok=0 ;;
+            237) [ "$_nb" -le 159 ] || _ok=0 ;;
+            240) [ "$_nb" -ge 144 ] || _ok=0 ;;
+            244) [ "$_nb" -le 143 ] || _ok=0 ;;
+          esac
+          [ "$_ok" -eq 1 ] || break
+        fi
+      done
+    fi
+    if [ "$_ok" -eq 1 ]; then
+      if [ "$_len" -eq 2 ] && [ "$_cp" -eq 194 ]; then
+        # U+0080-U+009F: a C1 control, escaped like the C0 ones.
+        printf -v _nb '%d' "'${_s:$((_i + 1)):1}"
+        [ "$_nb" -lt 0 ] && _nb=$((_nb + 256))
+        printf -v _hex '%04x' "$_nb"
+        _out+="\\u$_hex"
+      else
+        _out+=${_s:_i:_len}
+      fi
+      _i=$((_i + _len))
+    else
+      # C0 controls, DEL, and every stray byte: escaped as \u00XX.
+      printf -v _hex '%04x' "$_cp"
+      _out+="\\u$_hex"
+      _i=$((_i + 1))
+    fi
+  done
+  printf -v "$_var" '%s' "$_out"
+}
+
+# Assign to $1 the JSON string literal of $2, quotes included.
+json_quote_to() {
+  local _var=$1 _body=''
+  json_str_to _body "${2-}"
+  printf -v "$_var" '"%s"' "$_body"
+}
+
+# Assign to $1 the JSON string literal of $2, or null when $2 is empty: a
+# value no reader reported is null in the document, never guessed at.
+json_opt_to() {
+  if [ -n "${2-}" ]; then
+    json_quote_to "$1" "$2"
+  else
+    printf -v "$1" 'null'
+  fi
+}
+
+# Assign to $1 the JSON number $2, or null when $2 is empty. Values reach
+# this helper from validated reader output and printf formats, never from a
+# file name.
+json_num_to() {
+  if [ -n "${2-}" ]; then
+    printf -v "$1" '%s' "$2"
+  else
+    printf -v "$1" 'null'
+  fi
+}
+
 # True when -h/--help appears before any "--" separator. The separator
 # matters: "info -- --help" names a file called --help, it is not a help
 # request. Callers check this before any other argument validation so

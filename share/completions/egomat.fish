@@ -83,6 +83,7 @@ complete -c egomat -n '__fish_seen_subcommand_from convert' -l delete-source -d 
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l recursive -d 'accept directories and process image files inside'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l files-from -r -d 'read input paths from FILE, one per line (- for stdin)'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize info' -l files-from0 -r -d 'read NUL-delimited input paths from FILE'
+complete -c egomat -n '__fish_seen_subcommand_from info' -l json -d 'print one JSON document for scripts'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l dry-run -d 'show the plan and write nothing'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l fail-fast -d 'stop processing after the first failure'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l no-progress -d 'do not draw the one-line progress display'
