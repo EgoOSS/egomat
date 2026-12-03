@@ -8,13 +8,19 @@
 
 set -o pipefail
 
+# SRC is resolved with cd below, through a possibly relative invocation
+# ("checkout/install.sh"). Clear CDPATH first: a CDPATH entry that happens to
+# hold the same directory name would otherwise send that cd to another tree
+# and install that tree's payload instead of this checkout.
+unset CDPATH
+
 # Everything this installer creates gets a fixed mode (0755/0644, the
 # manifest 0600). Pin the umask anyway so the directories mkdir creates
 # do not depend on the caller's: a root install run with umask 000 must
 # not leave world-writable directories behind.
 umask 022
 
-SRC=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SRC=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GUI_MODULE=github.com/egooss/egomat-gui
 
 MODE=user
@@ -705,7 +711,7 @@ step_gui() {
   }
   built=$build_dir/egomat-gui
   gui_src=$SRC/../egomat-gui
-  if ! (cd "$gui_src" && go build -trimpath -buildvcs=false -mod=readonly \
+  if ! (cd -- "$gui_src" && go build -trimpath -buildvcs=false -mod=readonly \
         -ldflags='-s -w' -o "$built" .); then
     warn "could not build egomat-gui from $gui_src"
     rm -rf -- "$build_dir"

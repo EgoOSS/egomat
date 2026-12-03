@@ -1348,6 +1348,44 @@ check "output directory containing % optimizes cleanly" bash -c \
   "'$EGOMAT' optimize -l light --force -o '$hard/100%opt' '$TMP/photo.png' >/dev/null 2>&1 &&
    test -s '$hard/100%opt/photo.png'"
 
+# A relative invocation resolves the program's own location with cd. A CDPATH
+# entry that happens to hold the invoked directory name must not be able to
+# point that cd at another tree's libraries or payload.
+CDTREE="$TMP/cdpath"
+mkdir -p -- "$CDTREE/evil/bin" "$CDTREE/evil/lib" "$CDTREE/evil/repo"
+printf 'EGOMAT_VERSION="9.9.9"\nEGOMAT_NAME="egomat"\n' \
+  >"$CDTREE/evil/lib/egomat-common.sh"
+printf 'egomat_detect_ui() { :; }\nargs_have_help_flag() { return 1; }\n' \
+  >>"$CDTREE/evil/lib/egomat-common.sh"
+for _l in tools ui convert optimize menu; do
+  : >"$CDTREE/evil/lib/egomat-$_l.sh"
+done
+unset _l
+
+EGOMAT_VERSION_REAL=$(sed -n 's/^EGOMAT_VERSION="\([^"]*\)".*/\1/p' \
+  "$ROOT/lib/egomat-common.sh" | head -n 1)
+check "a hostile CDPATH cannot redirect the launcher library search" bash -c \
+  "[ \"\$(cd '$ROOT' && CDPATH='$CDTREE/evil' bash bin/egomat version 2>/dev/null)\" = 'egomat $EGOMAT_VERSION_REAL' ]"
+
+# The installer copies its payload from the tree it resolved above, so a
+# redirected cd would install another tree's files. Invoking it through a
+# relative path with a hostile CDPATH must still install this checkout.
+ln -sfn -- "$ROOT" "$CDTREE/repo"
+check "a hostile CDPATH cannot redirect the installer source tree" bash -c \
+  "cd '$CDTREE' &&
+   CDPATH='$CDTREE/evil' bash repo/install.sh --prefix '$CDTREE/pfx' \
+     --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   '$CDTREE/pfx/bin/egomat' version >/dev/null"
+
+# A relative path whose first element starts with "-" is a path, not an
+# option to dirname or cd: the installer must still find this checkout.
+ln -sfn -- "$ROOT" "$CDTREE/-x"
+check "a relative install path starting with - resolves" bash -c \
+  "cd '$CDTREE' &&
+   bash -- -x/install.sh --prefix '$CDTREE/dashpfx' \
+     --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   '$CDTREE/dashpfx/bin/egomat' version >/dev/null"
+
 check "info leaves no temp files on bracketed or weird names" bash -c \
   "'$EGOMAT' info '$tree/sub/with space [x].png' '$untrusted/payload.phps' >/dev/null &&
    ! compgen -G '$tree/sub/.egomat-*' >/dev/null &&
