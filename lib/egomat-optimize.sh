@@ -772,11 +772,14 @@ cmd_optimize() {
     usage_optimize
     return 0
   fi
-  OPT_LEVEL=balanced
-  OPT_OUTDIR=""
+  # Configuration-file defaults come first: every explicit flag below
+  # overwrites the value it controls (flags > configuration > built-ins).
+  egomat_load_config
+  OPT_LEVEL=${CFG_LEVEL:-balanced}
+  OPT_OUTDIR=$CFG_OUTDIR
   OPT_SUFFIX=""
-  OPT_CONFLICT=rename
-  OPT_BACKUP=0
+  OPT_CONFLICT=${CFG_CONFLICT:-rename}
+  OPT_BACKUP=${CFG_BACKUP:-0}
   OPT_FORCE=0
   OPT_RECURSIVE=0
   local -a files=()

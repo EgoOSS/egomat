@@ -940,13 +940,16 @@ cmd_convert() {
     usage_convert
     return 0
   fi
-  OPT_FORMAT=""
-  OPT_QUALITY=""
+  # Configuration-file defaults come first: every explicit flag below
+  # overwrites the value it controls (flags > configuration > built-ins).
+  egomat_load_config
+  OPT_FORMAT=$CFG_FORMAT
+  OPT_QUALITY=$CFG_QUALITY
   OPT_RESIZE=""
-  OPT_OUTDIR=""
+  OPT_OUTDIR=$CFG_OUTDIR
   OPT_SUFFIX=""
-  OPT_CONFLICT=rename
-  OPT_KEEP_METADATA=0
+  OPT_CONFLICT=${CFG_CONFLICT:-rename}
+  OPT_KEEP_METADATA=${CFG_KEEP_METADATA:-0}
   OPT_DELETE_SOURCE=0
   OPT_RECURSIVE=0
   OPT_KIND=convert
@@ -1016,7 +1019,8 @@ cmd_convert() {
     esac
   done
 
-  [ -n "$OPT_FORMAT" ] || die_usage "convert: --format is required (one of: $EGOMAT_TARGETS)"
+  [ -n "$OPT_FORMAT" ] ||
+    die_usage "convert: --format is required (one of: $EGOMAT_TARGETS); give -f or set format in the configuration file"
   format_supported "$OPT_FORMAT" ||
     die_usage "convert: unsupported format '$OPT_FORMAT' (supported: $EGOMAT_TARGETS)"
   if [ "$OPT_CONFLICT" = ask ] && ! conflict_ask_available; then
@@ -1097,6 +1101,7 @@ cmd_resize() {
   fi
   # --dry-run, --recursive, --quiet/--verbose, and --files-from/--files-from0
   # are also accepted before the geometry.
+  egomat_load_config
   OPT_RECURSIVE=0
   local -a files=()
   while :; do
@@ -1123,7 +1128,8 @@ cmd_resize() {
   # Do not strip "--" before the option loop: once "--" is seen, all
   # remaining arguments (including leading-dash file names) are inputs.
 
-  local outdir="" suffix="-resized" conflict=rename quality=""
+  # Configuration-file defaults; explicit flags below overwrite them.
+  local outdir=$CFG_OUTDIR suffix="-resized" conflict=${CFG_CONFLICT:-rename} quality=$CFG_QUALITY
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)

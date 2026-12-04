@@ -216,6 +216,58 @@ or pipe, when `--quiet` is in effect, and for single-file runs;
 from the environment, and `EGOMAT_PROGRESS=on` forces the display on even
 when standard error is not a terminal (handy with `tee`).
 
+## Configuration
+
+`convert`, `optimize`, and `resize` read their everyday defaults from a
+configuration file, so a favourite combination stops being retyped. The file
+is `~/.config/egomat/config` (or `$XDG_CONFIG_HOME/egomat/config`), one
+`key = value` per line, with blank lines and whole-line `#` comments
+ignored (a `#` inside a value stays part of the value):
+
+```ini
+# Egomat configuration
+format = webp
+quality = 82
+level = balanced
+output-dir = ~/web
+on-conflict = rename
+backup = no
+keep-metadata = no
+jobs = 1
+progress = auto
+```
+
+| Key | Sets the default of | Values |
+| --- | --- | --- |
+| `format` | `convert -f` | a target format: `png`, `jpg`, `webp`, `avif`, `gif`, `bmp`, `tiff`, `ico`, `pdf` |
+| `quality` | `-q` on `convert` and `resize` | a number from 1 to 100 |
+| `level` | `optimize -l` | `light`, `balanced`, or `aggressive` (aliases accepted) |
+| `output-dir` | `-o` on all three commands | a directory; a leading `~` is expanded to the home directory |
+| `on-conflict` | `--on-conflict` | `rename`, `skip`, `overwrite`, or `ask` |
+| `backup` | `optimize --backup` | `yes` or `no` (`true`/`false`, `on`/`off`, `1`/`0` also accepted) |
+| `keep-metadata` | `convert --keep-metadata` | `yes` or `no` |
+| `jobs` | parallel batches | a number from 1 to 64; accepted and validated, but parallel batches are not built yet |
+| `progress` | `--no-progress` and `EGOMAT_PROGRESS` | `auto`, `on`, or `off` |
+
+Precedence is fixed and predictable: an option given on the command line
+wins over the file, and the file wins over the built-in defaults. The
+environment keeps the precedence it already had: an exported
+`EGOMAT_PROGRESS` beats the file's `progress` setting.
+
+Values are read as data, never evaluated: nothing in a value is expanded or
+sourced, so a value cannot execute shell code. An unknown key or an invalid
+value stops the command before any file is touched (exit 2), and the message
+names the file and the line number:
+
+```text
+egomat: error: configuration file /home/user/.config/egomat/config, line 3: quality must be a number between 1 and 100
+```
+
+A missing file at the default location is not an error — without one,
+everything behaves as before. Use `--config FILE` (before the command, as a
+global option) or the `EGOMAT_CONFIG` environment variable to read a
+different file; a file named that way must exist and be readable.
+
 ## Exit codes
 
 Egomat's exit codes are stable; scripts may rely on them. The same list is

@@ -49,7 +49,7 @@ _egomat_complete() {
     -o|--outdir|--output-dir|--prefix)
       COMPREPLY=( $(compgen -d -- "$cur") )
       return 0 ;;
-    --files-from|--files-from0)
+    --files-from|--files-from0|--config)
       COMPREPLY=( $(compgen -f -- "$cur") )
       return 0 ;;
     -q|--quality|-r|--resize|--size|-s|--suffix)
@@ -84,7 +84,7 @@ _egomat_complete() {
   if [ "$end_opts" -eq 0 ] && [[ $cur == -* ]]; then
     case $cmd in
       "")
-        opts="-h --help --quiet --verbose --no-ui --ui" ;;
+        opts="-h --help --quiet --verbose --no-ui --ui --config" ;;
       convert)
         opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       optimize)

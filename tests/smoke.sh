@@ -37,6 +37,13 @@ fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/egomat-smoke.XXXXXX") || exit 1
 trap 'rm -rf -- "$TMP"' EXIT
 
+# The configuration file must not leak the user's real defaults into the
+# test run: every command below sees an empty file until a check says
+# otherwise with its own EGOMAT_CONFIG.
+mkdir -p -- "$TMP/config"
+: >"$TMP/config/empty"
+export EGOMAT_CONFIG="$TMP/config/empty"
+
 echo "egomat smoke test in $TMP"
 
 # --- fixtures --------------------------------------------------------------
@@ -964,6 +971,109 @@ check "bash completion suggests --no-progress" bash -c "
   COMP_WORDS=(egomat convert --no-pro); COMP_CWORD=2
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--no-progress* ]]"
+
+# --- configuration file ------------------------------------------------------
+# The XDG configuration file holds the everyday defaults of convert,
+# optimize, and resize: format, quality, level, output-dir, on-conflict,
+# backup, keep-metadata, jobs, and progress. Values are read as data (never
+# sourced), flags win over the file, and an invalid line stops the command
+# with the file name and line number before anything is written.
+cfgd="$TMP/config"
+cfg="$cfgd/file"
+mkdir -p -- "$cfgd/out"
+cp -- "$TMP/photo.png" "$cfgd/a.png"
+
+cat >"$cfg" <<'EOF'
+# egomat configuration
+format = webp
+quality = 82
+
+# alias spelling and quotes work
+on_conflict = "rename"
+jobs = 4
+EOF
+check "config format supplies the target format" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/a.webp'"
+check "config quality appears in the plan" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'quality 82'"
+check "a flag overrides the config value" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run -q 90 '$cfgd/a.png' 2>&1 | grep -q 'quality 90'"
+check "config jobs is accepted" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/a.png' >/dev/null 2>&1"
+check "config --config global option works" bash -c \
+  "env -u EGOMAT_CONFIG '$EGOMAT' --config '$cfg' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'quality 82'"
+
+check "config keep-metadata appears in the plan" bash -c \
+  "printf 'format = webp\\nkeep-metadata = yes\\n' >'$cfgd/keep' && env EGOMAT_CONFIG='$cfgd/keep' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'keep metadata'"
+check "config output-dir receives the output" bash -c \
+  "printf 'format = webp\\noutput-dir = %s\\n' '$cfgd/cfgout' >'$cfgd/outdir' && env EGOMAT_CONFIG='$cfgd/outdir' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/cfgout/a.webp'"
+check "config output-dir ~ expands to the home directory" bash -c \
+  "printf 'format = webp\\noutput-dir = ~/egomat-cfg-test\\n' >'$cfgd/tilde' && plan=\$(env EGOMAT_CONFIG='$cfgd/tilde' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1) && [[ \$plan == *\"\$HOME/egomat-cfg-test/a.webp\"* ]]"
+
+# a.webp already exists from the format test above; a skip policy from the
+# file must leave it untouched.
+before_ino=$(stat -c %i -- "$cfgd/a.webp")
+printf 'format = webp\non-conflict = skip\n' >"$cfgd/skip"
+check "config on-conflict skip leaves the target alone" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/skip' '$EGOMAT' convert '$cfgd/a.png' 2>&1 | grep -q 'skipped (target exists'"
+check "config skip did not replace the output" bash -c \
+  "[ \"\$(stat -c %i -- '$cfgd/a.webp')\" = '$before_ino' ]"
+
+check "config level sets the optimization level" bash -c \
+  "printf 'level = aggressive\\n' >'$cfgd/level' && env EGOMAT_CONFIG='$cfgd/level' '$EGOMAT' optimize --dry-run '$cfgd/a.png' 2>&1 | grep -q 'level aggressive'"
+check "config optimize -l flag overrides the file" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/level' '$EGOMAT' optimize --dry-run -l light '$cfgd/a.png' 2>&1 | grep -q 'level light'"
+
+# A no-op optimizer stands in for the real ones so the replacement is
+# deterministic (--force replaces even a not-smaller candidate).
+cfgfake="$cfgd/fakebin"
+mkdir -p -- "$cfgfake"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$cfgfake/oxipng"
+chmod +x "$cfgfake/oxipng"
+printf 'backup = yes\n' >"$cfgd/backup"
+check "config backup keeps an original copy" bash -c \
+  "env PATH='$cfgfake':\"\$PATH\" EGOMAT_CONFIG='$cfgd/backup' '$EGOMAT' optimize -l light --force '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/a.png.egomat-orig'"
+
+check "config progress=on draws the progress line" bash -c \
+  "printf 'progress = on\\n' >'$cfgd/progress' && cp '$TMP/photo.png' '$cfgd/b.png' && env -u EGOMAT_PROGRESS EGOMAT_CONFIG='$cfgd/progress' '$EGOMAT' convert -f webp -o '$cfgd/pout' '$cfgd/a.png' '$cfgd/b.png' >/dev/null 2>'$cfgd/err.txt' && grep -q $'\\033' '$cfgd/err.txt'"
+check "the environment beats the config progress setting" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/progress' EGOMAT_PROGRESS=off '$EGOMAT' convert -f webp -o '$cfgd/pout2' '$cfgd/a.png' '$cfgd/b.png' >/dev/null 2>'$cfgd/err2.txt' && ! grep -q $'\\033' '$cfgd/err2.txt'"
+
+# Invalid settings stop the run before any file is touched.
+cfgbad="$cfgd/bad"
+printf 'frobnicate = 1\n' >"$cfgbad"
+check "unknown config key exits 2 with file and line" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e1.txt'; [ \$? -eq 2 ] && grep -q 'configuration file $cfgbad, line 1' '$cfgd/e1.txt' && grep -q 'frobnicate' '$cfgd/e1.txt'"
+printf 'quality = abc\n' >"$cfgbad"
+check "invalid config quality exits 2 with the line number" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e2.txt'; [ \$? -eq 2 ] && grep -q 'line 1: quality must be a number' '$cfgd/e2.txt'"
+printf 'level = maximum force\n' >"$cfgbad"
+check "invalid config level exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' optimize '$cfgd/a.png' >/dev/null 2>'$cfgd/e3.txt'; [ \$? -eq 2 ] && grep -q 'line 1: level must be one of' '$cfgd/e3.txt'"
+printf 'backup = maybe\n' >"$cfgbad"
+check "invalid config boolean exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' optimize '$cfgd/a.png' >/dev/null 2>'$cfgd/e4.txt'; [ \$? -eq 2 ] && grep -q 'line 1: backup expects yes or no' '$cfgd/e4.txt'"
+printf 'progress = sometimes\n' >"$cfgbad"
+check "invalid config progress exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e5.txt'; [ \$? -eq 2 ] && grep -q 'line 1: progress must be one of' '$cfgd/e5.txt'"
+printf 'format = webp\nformat = jpg\n' >"$cfgbad"
+check "a config key set twice exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e6.txt'; [ \$? -eq 2 ] && grep -q 'line 2: \"format\" is set more than once' '$cfgd/e6.txt'"
+printf 'format = \$(touch $cfgd/pwned)\n' >"$cfgbad"
+check "config values are data, never shell code" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e7.txt'; [ \$? -eq 2 ] && ! test -e '$cfgd/pwned' && grep -q 'line 1' '$cfgd/e7.txt'"
+printf 'format webp\n' >"$cfgbad"
+check "a config line without = exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e8.txt'; [ \$? -eq 2 ] && grep -q 'line 1: expected \"key = value\"' '$cfgd/e8.txt'"
+check "an explicitly named missing config file exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/nope' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e9.txt'; [ \$? -eq 2 ] && grep -q 'configuration file not found' '$cfgd/e9.txt'"
+check "help documents the configuration file" bash -c \
+  "'$EGOMAT' help | grep -q 'Configuration:' && '$EGOMAT' help convert | grep -q 'configuration file'"
+check "bash completion suggests --config" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat --con); COMP_CWORD=1
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--config* ]]"
 
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the

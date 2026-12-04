@@ -158,8 +158,14 @@ egomat_fail_fast_stop() {
 # and EGOMAT_PROGRESS=on forces it on. Everything else printed during the
 # batch — log lines, conflict prompts, dry-run plans, the closing summary —
 # erases the line first, so output never interleaves with it.
+# EGOMAT_PROGRESS set in the caller's environment outranks the configuration
+# file's progress setting, so the origin of the value is remembered here.
 # ---------------------------------------------------------------------------
-EGOMAT_PROGRESS=${EGOMAT_PROGRESS:-auto}
+_EGOMAT_PROGRESS_FROM_ENV=0
+case ${EGOMAT_PROGRESS+x} in
+  x) _EGOMAT_PROGRESS_FROM_ENV=1 ;;
+  *) EGOMAT_PROGRESS=auto ;;
+esac
 
 _EGOMAT_PROGRESS_ON=0
 _EGOMAT_PROGRESS_DRAWN=0
@@ -768,6 +774,201 @@ check_input_to() {
   fi
   log_warn "not a readable image: $_p"
   return 2
+}
+
+# ---------------------------------------------------------------------------
+# Configuration file. A plain "key = value" file can hold the everyday
+# defaults of the file-processing commands so they stop being retyped:
+#
+#   format        target format of convert (png, jpg, webp, avif, ...)
+#   quality       1-100, used by convert and resize for lossy output
+#   level         light | balanced | aggressive, used by optimize
+#   output-dir    directory for new outputs (the --outdir default)
+#   on-conflict   rename | skip | overwrite | ask
+#   backup        yes | no: optimize keeps a FILE.egomat-orig copy
+#   keep-metadata yes | no: convert keeps EXIF/ICC data where it can
+#   jobs          worker count for parallel batches; accepted and
+#                 validated, but parallel batches are not built yet
+#   progress      auto | on | off, like EGOMAT_PROGRESS and --no-progress
+#
+# The file is read as data: values are matched against fixed words and
+# patterns and never reach a shell parser, so a value cannot execute
+# anything. An unknown key or invalid value stops the command before any
+# file is touched (exit 2), with the file name and line number in the
+# message. Precedence is fixed: command-line flags win over this file, and
+# this file wins over the built-in defaults. The environment keeps its own
+# precedence where it already applied: EGOMAT_PROGRESS beats the file's
+# progress setting, because the file is the one that may set it.
+#
+# The file lives at ${XDG_CONFIG_HOME:-$HOME/.config}/egomat/config, or
+# wherever --config (or EGOMAT_CONFIG) points. A missing file at the default
+# location is not an error; a file named explicitly must exist and be
+# readable. Values may be wrapped in one pair of double or single quotes,
+# and a leading ~ in output-dir is expanded to the home directory; nothing
+# else in a value is expanded or interpreted.
+# ---------------------------------------------------------------------------
+CFG_FORMAT=""
+CFG_QUALITY=""
+CFG_LEVEL=""
+CFG_OUTDIR=""
+CFG_CONFLICT=""
+CFG_BACKUP=""
+CFG_KEEP_METADATA=""
+CFG_JOBS=""
+
+# Print the configuration file this run reads.
+egomat_config_path() {
+  if [ -n "${EGOMAT_CONFIG:-}" ]; then
+    printf '%s\n' "$EGOMAT_CONFIG"
+  else
+    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/egomat/config"
+  fi
+}
+
+# Accept the usual spellings of a boolean; print 1 or 0.
+cfg_bool_to() {
+  case $(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z') in
+    yes|true|on|1) printf '1\n' ;;
+    no|false|off|0) printf '0\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Read and validate the configuration file, filling the CFG_* variables.
+# Called once by each command that consumes defaults, before its own option
+# parsing: every explicit flag then overwrites the value it controls.
+egomat_load_config() {
+  CFG_FORMAT=""
+  CFG_QUALITY=""
+  CFG_LEVEL=""
+  CFG_OUTDIR=""
+  CFG_CONFLICT=""
+  CFG_BACKUP=""
+  CFG_KEEP_METADATA=""
+  CFG_JOBS=""
+  local file line n=0 key value
+  local -a seen=()
+  file=$(egomat_config_path)
+  if [ ! -f "$file" ]; then
+    # An explicitly named file must exist and be readable; the default
+    # location may simply be absent.
+    [ -n "${EGOMAT_CONFIG:-}" ] &&
+      die_usage "configuration file not found: $file"
+    return 0
+  fi
+  [ -r "$file" ] || die_usage "cannot read configuration file: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line%"${line##*[![:space:]]}"}
+    case $line in
+      ''|'#'*) continue ;;
+      *=*)
+        key=${line%%=*}
+        value=${line#*=}
+        ;;
+      *)
+        die_usage "configuration file $file, line $n: expected \"key = value\""
+        ;;
+    esac
+    key=${key#"${key%%[![:space:]]*}"}
+    key=${key%"${key##*[![:space:]]}"}
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    key=$(printf '%s' "$key" | LC_ALL=C tr 'A-Z' 'a-z')
+    case $key in
+      output_dir) key=output-dir ;;
+      on_conflict) key=on-conflict ;;
+      keep_metadata) key=keep-metadata ;;
+    esac
+    # One pair of matching quotes may wrap the value; only that pair is
+    # removed, so a value can keep embedded quotes.
+    if [ "${#value}" -ge 2 ]; then
+      case $value in
+        '"'*'"') value=${value#\"}; value=${value%\"} ;;
+        "'"*"'") value=${value#\'}; value=${value%\'} ;;
+      esac
+    fi
+    local s
+    for s in "${seen[@]}"; do
+      [ "$s" = "$key" ] &&
+        die_usage "configuration file $file, line $n: \"$key\" is set more than once"
+    done
+    seen+=("$key")
+    case $key in
+      format)
+        CFG_FORMAT=$(norm_format "$value")
+        format_supported "$CFG_FORMAT" ||
+          die_usage "configuration file $file, line $n: format must be one of: $EGOMAT_TARGETS"
+        ;;
+      quality)
+        case $value in
+          *[!0-9]*|'')
+            die_usage "configuration file $file, line $n: quality must be a number between 1 and 100" ;;
+          ??????????*)
+            die_usage "configuration file $file, line $n: quality must be a number between 1 and 100" ;;
+        esac
+        [ "$value" -ge 1 ] && [ "$value" -le 100 ] ||
+          die_usage "configuration file $file, line $n: quality must be a number between 1 and 100"
+        CFG_QUALITY=$value
+        ;;
+      level)
+        CFG_LEVEL=$(norm_level "$value")
+        [ -n "$CFG_LEVEL" ] ||
+          die_usage "configuration file $file, line $n: level must be one of: light, balanced, aggressive"
+        ;;
+      output-dir)
+        [ -n "$value" ] ||
+          die_usage "configuration file $file, line $n: output-dir must not be empty"
+        [ "$(sanitize_display "$value")" = "$value" ] ||
+          die_usage "configuration file $file, line $n: output-dir must not contain control characters"
+        # A leading ~ means the home directory, the one expansion a text
+        # editor's "~/web" expects. Nothing else is expanded.
+        case $value in
+          '~') [ -n "$HOME" ] && value=$HOME ;;
+          '~'/*) [ -n "$HOME" ] && value=$HOME${value#'~'} ;;
+        esac
+        CFG_OUTDIR=$value
+        ;;
+      on-conflict)
+        CFG_CONFLICT=$(norm_conflict "$value") ||
+          die_usage "configuration file $file, line $n: on-conflict must be one of: rename, skip, overwrite, ask"
+        ;;
+      backup)
+        CFG_BACKUP=$(cfg_bool_to "$value") ||
+          die_usage "configuration file $file, line $n: backup expects yes or no"
+        ;;
+      keep-metadata)
+        CFG_KEEP_METADATA=$(cfg_bool_to "$value") ||
+          die_usage "configuration file $file, line $n: keep-metadata expects yes or no"
+        ;;
+      jobs)
+        case $value in
+          *[!0-9]*|'')
+            die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64" ;;
+          ?????*)
+            die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64" ;;
+        esac
+        [ "$value" -ge 1 ] && [ "$value" -le 64 ] ||
+          die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64"
+        CFG_JOBS=$value
+        ;;
+      progress)
+        case $(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') in
+          auto|on|off) value=$(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+          *)
+            die_usage "configuration file $file, line $n: progress must be one of: auto, on, off" ;;
+        esac
+        # The environment keeps its precedence: an EGOMAT_PROGRESS that the
+        # caller exported is not overridden by the file.
+        [ "$_EGOMAT_PROGRESS_FROM_ENV" -eq 1 ] || EGOMAT_PROGRESS=$value
+        ;;
+      *)
+        die_usage "configuration file $file, line $n: unknown setting \"$key\" (known settings: format, quality, level, output-dir, on-conflict, backup, keep-metadata, jobs, progress)"
+        ;;
+    esac
+  done <"$file"
 }
 
 # ---------------------------------------------------------------------------

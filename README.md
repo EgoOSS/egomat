@@ -49,6 +49,9 @@ adds a small window and system-tray app on top of the same commands.
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear
   per-file messages, and a summary of what was converted, skipped, or failed.
+- **Configurable defaults**: keep format, quality, optimization level, output
+  directory, conflict policy, backups, and metadata choices in
+  `~/.config/egomat/config`; command-line flags always override them.
 - **Right-click actions** for Dolphin, Nautilus, Nemo, Thunar, and Caja.
 
 ## Quick start

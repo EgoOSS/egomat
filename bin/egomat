@@ -97,6 +97,24 @@ while [ $# -gt 0 ]; do
           ;;
       esac
       shift ;;
+    --config)
+      if [ $# -ge 2 ] && [ -n "$2" ]; then
+        EGOMAT_CONFIG=$2
+        export EGOMAT_CONFIG
+        shift 2
+      else
+        log_error "option --config needs a value"
+        exit 2
+      fi ;;
+    --config=*)
+      EGOMAT_CONFIG=${1#*=}
+      if [ -n "$EGOMAT_CONFIG" ]; then
+        export EGOMAT_CONFIG
+      else
+        log_error "option --config needs a value"
+        exit 2
+      fi
+      shift ;;
     *)         break ;;
   esac
 done

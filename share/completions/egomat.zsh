@@ -50,7 +50,7 @@ _egomat() {
     -l|--level)  _values 'level' $levels; return ;;
     --on-conflict) _values 'conflict policy' $conflicts; return ;;
     -o|--outdir|--output-dir|--prefix) _files -/; return ;;
-    --files-from|--files-from0) _files; return ;;
+    --files-from|--files-from0|--config) _files; return ;;
     -q|--quality|-r|--resize|--size|-s|--suffix) return ;;
   esac
 
@@ -74,7 +74,7 @@ _egomat() {
 
   if (( ! end_opts )) && [[ ${words[CURRENT]} == -* ]]; then
     case $cmd in
-      "")      opts=(-h --help --quiet --verbose --no-ui --ui) ;;
+      "")      opts=(-h --help --quiet --verbose --no-ui --ui --config) ;;
       convert)
         opts=(-f --format -q --quality -r --resize --size -o --outdir
               --output-dir -s --suffix --on-conflict --overwrite

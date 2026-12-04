@@ -40,6 +40,11 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/egomat-real-images.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$TMP"' EXIT
 mkdir -p -- "$TMP/input" "$TMP/originals" "$TMP/converted/png"
 
+# A user's real configuration file must not leak defaults into this run.
+mkdir -p -- "$TMP/config"
+: >"$TMP/config/empty"
+export EGOMAT_CONFIG="$TMP/config/empty"
+
 fails=0
 checks=0
 pass() { checks=$((checks + 1)); printf '  ok   %s\n' "$1"; }
@@ -87,6 +92,13 @@ same_dimensions() {
   [[ $before_width =~ ^[0-9]+$ && $before_height =~ ^[0-9]+$ &&
      $after_width =~ ^[0-9]+$ && $after_height =~ ^[0-9]+$ ]] || return 1
   [ "$before_width" -eq "$after_width" ] && [ "$before_height" -eq "$after_height" ]
+}
+
+is_png() {
+  local info format
+  info=$(image_info "$1") || return 1
+  read -r format _ <<<"$info"
+  [ "$format" = PNG ]
 }
 
 same_format_dimensions() {
@@ -145,6 +157,18 @@ for i in "${!work_images[@]}"; do
   check "PNG sample $((i + 1)) is readable and within 800px" valid_resized_png "$dest"
   check "conversion left sample $((i + 1)) unchanged" cmp -s "$source" "${snapshots[$i]}"
 done
+
+# A configuration file can supply the defaults of a real conversion: the
+# target format and output directory come from the file, and an explicit
+# flag still wins over the file.
+mkdir -p -- "$TMP/converted/cfg"
+printf 'format = png\nquality = 85\noutput-dir = %s\n' "$TMP/converted/cfg" >"$TMP/config/real"
+check "configuration defaults drive a real conversion" bash -c \
+  "EGOMAT_CONFIG='$TMP/config/real' bash '$EGOMAT' convert -- '${work_images[0]}'"
+check "configuration-driven output is a real PNG" \
+  is_png "$(output_for "${work_images[0]}" "$TMP/converted/cfg" png)"
+check "an explicit flag beats the configuration value" bash -c \
+  "env EGOMAT_CONFIG='$TMP/config/real' bash '$EGOMAT' convert --dry-run -q 70 -- '${work_images[0]}' 2>&1 | grep -q 'quality 70'"
 
 # --verbose names the backend that handled a real conversion.
 mkdir -p -- "$TMP/converted/verbose"

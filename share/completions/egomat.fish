@@ -46,6 +46,7 @@ complete -c egomat -f
 complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize info' -l quiet -d 'print only errors'
 complete -c egomat -n '__fish_use_subcommand; or __fish_seen_subcommand_from convert optimize resize info' -l verbose -d 'print backend decisions and errors'
 complete -c egomat -n __fish_use_subcommand -l no-ui -d 'never open dialogs'
+complete -c egomat -n __fish_use_subcommand -l config -r -F -d 'read defaults from FILE instead of ~/.config/egomat/config'
 complete -c egomat -n __fish_use_subcommand -l ui -d 'open dialogs when available'
 complete -c egomat -s h -l help -d 'show help and exit'
 

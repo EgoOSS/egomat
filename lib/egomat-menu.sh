@@ -97,8 +97,34 @@ Menu actions (used by the desktop entries):
   prompt instead.
 
 Global options (before the command):
-  --quiet   --verbose   --no-ui   --ui   --ui=none|auto|dialog
+  --quiet   --verbose   --no-ui   --ui   --ui=none|auto|dialog --config FILE
   (--quiet/--verbose also work after convert, optimize, resize, and info.)
+
+Configuration:
+  A configuration file can hold the everyday defaults of convert,
+  optimize, and resize so they stop being retyped. It is read from
+  ~/.config/egomat/config (or under XDG_CONFIG_HOME when that variable
+  is set), or from the file given with --config or EGOMAT_CONFIG, one
+  "key = value" per line:
+
+    format = webp        target format of convert
+    quality = 82         quality for lossy convert/resize output
+    level = balanced     optimization level of optimize
+    output-dir = ~/web   directory for new outputs (like --outdir)
+    on-conflict = rename rename | skip | overwrite | ask
+    backup = no          optimize keeps a FILE.egomat-orig copy
+    keep-metadata = no   convert keeps EXIF/ICC data
+    jobs = 1             parallel workers; accepted and validated,
+                         but parallel batches are not built yet
+    progress = auto      auto | on | off
+
+  Blank lines and whole-line # comments are ignored. An unknown key or
+  invalid value stops the command before any file is touched, with the
+  file name and line number in the message. Command-line flags override
+  the file, and the file overrides the built-in defaults; the
+  EGOMAT_PROGRESS environment variable overrides the file's progress
+  setting. Values are read as data, never evaluated, and a leading ~
+  in output-dir is expanded to the home directory.
 
 Batches of more than one file prefix each per-file message with its
 position, "[3/12]", and draw a one-line progress display with the file
@@ -200,6 +226,9 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -f, -q, -o, -s, and --on-conflict can be stored in the
+  configuration file (see Configuration in "egomat help" or docs/usage.md);
+  an explicit flag always wins over the file.
   Conversion never writes over the source. Converting photo.jpg to WebP
   writes photo.webp next to it; converting to the same format writes
   photo-egomat.<fmt>. Existing outputs are handled by --on-conflict:
@@ -306,6 +335,9 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -l, -o, -s, --on-conflict, and --backup can be stored in
+  the configuration file (see Configuration in "egomat help" or
+  docs/usage.md); an explicit flag always wins over the file.
   Each file is optimised on a temporary copy first. The source (or the
   requested output copy) is written only when the candidate is nonempty,
   still readable as an image, and smaller than the input. Without
@@ -404,6 +436,9 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -q, -o, -s, and --on-conflict can be stored in the
+  configuration file (see Configuration in "egomat help" or docs/usage.md);
+  an explicit flag always wins over the file.
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
   photo-resized.jpg next to the source. The format written is the one
   the contents have, not the one the name claims: a PNG called photo.jpg
