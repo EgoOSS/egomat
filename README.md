@@ -51,7 +51,10 @@ adds a small window and system-tray app on top of the same commands.
   per-file messages, and a summary of what was converted, skipped, or failed.
 - **Configurable defaults**: keep format, quality, optimization level, output
   directory, conflict policy, backups, and metadata choices in
-  `~/.config/egomat/config`; command-line flags always override them.
+  `~/.config/egomat/config`, bundle whole combinations as named presets in
+  `~/.config/egomat/presets/` and apply one with `--preset NAME`; the
+  precedence is fixed — command-line flags override the preset, which
+  overrides the configuration file, which overrides the built-in defaults.
 - **Right-click actions** for Dolphin, Nautilus, Nemo, Thunar, and Caja.
 
 ## Quick start

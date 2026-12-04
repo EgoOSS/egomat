@@ -940,8 +940,10 @@ cmd_convert() {
     usage_convert
     return 0
   fi
-  # Configuration-file defaults come first: every explicit flag below
-  # overwrites the value it controls (flags > configuration > built-ins).
+  # Defaults are layered: built-in < configuration file < selected preset,
+  # and every explicit flag below overwrites the value it controls. The
+  # preset is scanned first because --preset is itself one of those flags.
+  args_preset_scan "$@"
   egomat_load_config
   OPT_FORMAT=$CFG_FORMAT
   OPT_QUALITY=$CFG_QUALITY
@@ -963,6 +965,12 @@ cmd_convert() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list convert "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       -f|--format)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_FORMAT=$(norm_format "$2"); shift 2 ;;
@@ -1099,8 +1107,11 @@ cmd_resize() {
     usage_resize
     return 0
   fi
-  # --dry-run, --recursive, --quiet/--verbose, and --files-from/--files-from0
-  # are also accepted before the geometry.
+  # --dry-run, --recursive, --quiet/--verbose, --preset, and
+  # --files-from/--files-from0 are also accepted before the geometry.
+  # Defaults are layered: built-in < configuration file < selected preset,
+  # and every explicit flag overwrites the value it controls.
+  args_preset_scan "$@"
   egomat_load_config
   OPT_RECURSIVE=0
   local -a files=()
@@ -1118,6 +1129,12 @@ cmd_resize() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       *) break ;;
     esac
   done
@@ -1128,7 +1145,8 @@ cmd_resize() {
   # Do not strip "--" before the option loop: once "--" is seen, all
   # remaining arguments (including leading-dash file names) are inputs.
 
-  # Configuration-file defaults; explicit flags below overwrite them.
+  # Configuration-file and preset defaults; explicit flags below overwrite
+  # them (flags > preset > configuration file > built-in defaults).
   local outdir=$CFG_OUTDIR suffix="-resized" conflict=${CFG_CONFLICT:-rename} quality=$CFG_QUALITY
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1138,6 +1156,12 @@ cmd_resize() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       -o|--outdir|--output-dir)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         outdir=$2; shift 2 ;;

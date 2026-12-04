@@ -1075,6 +1075,60 @@ check "bash completion suggests --config" bash -c "
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--config* ]]"
 
+# --- named presets and precedence -------------------------------------------
+# A preset is a "key = value" file in $XDG_CONFIG_HOME/egomat/presets/NAME,
+# read on top of the configuration file and below the command-line flags
+# (flags > preset > user defaults > built-in defaults). Nothing is applied
+# without --preset, and a missing or invalid preset stops the run before
+# any file is touched.
+pdir="$cfgd/xdg/egomat/presets"
+mkdir -p -- "$pdir"
+printf 'quality = 60\n' >"$pdir/alt"
+printf 'format = png\nquality = 55\n' >"$pdir/png55"
+printf 'level = aggressive\n' >"$pdir/agg"
+cp -- "$TMP/photo.png" "$cfgd/c.png"
+
+check "the preset overrides the configuration file" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+check "a flag overrides the preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset alt -q 90 '$cfgd/c.png' 2>&1 | grep -q 'quality 90'"
+check "the preset overrides the configured format" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset png55 '$cfgd/c.png' 2>&1 | grep -q 'format png'"
+check "nothing is applied without --preset" bash -c "
+  plan=\$(env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/c.png' 2>&1)
+  [[ \$plan == *'quality 82'* && \$plan != *'quality 60'* ]]"
+check "the --preset=NAME form works" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset=alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+check "a real conversion uses the preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset alt '$cfgd/c.png' >/dev/null 2>&1 && test -s '$cfgd/c.webp'"
+check "optimize takes --preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' optimize --dry-run --preset agg '$cfgd/c.png' 2>&1 | grep -q 'level aggressive'"
+check "resize takes --preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' resize 64 --dry-run --preset alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+
+check "a missing preset exits 2 before any file is touched" bash -c \
+  "cp '$TMP/photo.png' '$cfgd/d.png' && env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset nope '$cfgd/d.png' >/dev/null 2>'$cfgd/p1.txt'; [ \$? -eq 2 ] && grep -q 'preset not found: nope' '$cfgd/p1.txt' && ! test -e '$cfgd/d.webp'"
+check "an invalid preset name exits 2" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset '../evil' '$cfgd/c.png' >/dev/null 2>'$cfgd/p2.txt'; [ \$? -eq 2 ] && grep -q 'invalid preset name' '$cfgd/p2.txt'"
+printf 'quality = abc\n' >"$pdir/broken"
+check "a broken preset names the file and the line" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset broken '$cfgd/c.png' >/dev/null 2>'$cfgd/p3.txt'; [ \$? -eq 2 ] && grep -q 'preset file $pdir/broken, line 1' '$cfgd/p3.txt'"
+check "--preset without a value exits 2" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset >/dev/null 2>'$cfgd/p4.txt'; [ \$? -eq 2 ] && grep -q 'option --preset needs a value' '$cfgd/p4.txt'"
+check "help documents --preset and its precedence" bash -c \
+  "'$EGOMAT' help convert | grep -q -- '--preset' && '$EGOMAT' help | grep -q 'override the selected preset'"
+check "bash completion suggests --preset" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --pre); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--preset* ]]"
+check "bash completion completes preset names" bash -c "
+  export XDG_CONFIG_HOME='$cfgd/xdg'
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --preset al); COMP_CWORD=3
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *alt* ]]"
+
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the
 # converted/optimized/already optimal/not smaller/skipped/failed counts

@@ -170,6 +170,18 @@ check "configuration-driven output is a real PNG" \
 check "an explicit flag beats the configuration value" bash -c \
   "env EGOMAT_CONFIG='$TMP/config/real' bash '$EGOMAT' convert --dry-run -q 70 -- '${work_images[0]}' 2>&1 | grep -q 'quality 70'"
 
+# A named preset sits on top of the configuration file and below the
+# command line: it can supply the defaults of a real conversion, and an
+# explicit flag still wins over the preset.
+mkdir -p -- "$TMP/converted/preset" "$TMP/config/xdg/egomat/presets"
+printf 'format = png\nquality = 85\noutput-dir = %s\n' "$TMP/converted/preset" >"$TMP/config/xdg/egomat/presets/plain"
+check "a preset drives a real conversion" bash -c \
+  "env XDG_CONFIG_HOME='$TMP/config/xdg' EGOMAT_CONFIG='$TMP/config/empty' bash '$EGOMAT' convert --preset plain -- '${work_images[0]}'"
+check "preset-driven output is a real PNG" \
+  is_png "$(output_for "${work_images[0]}" "$TMP/converted/preset" png)"
+check "an explicit flag beats the preset value" bash -c \
+  "env XDG_CONFIG_HOME='$TMP/config/xdg' EGOMAT_CONFIG='$TMP/config/empty' bash '$EGOMAT' convert --dry-run --preset plain -q 70 -- '${work_images[0]}' 2>&1 | grep -q 'quality 70'"
+
 # --verbose names the backend that handled a real conversion.
 mkdir -p -- "$TMP/converted/verbose"
 check "verbose conversion names the backend for a real photo" bash -c \

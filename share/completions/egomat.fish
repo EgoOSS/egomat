@@ -28,12 +28,26 @@ function __egomat_positionals
                 break
             case '--*'
                 continue
-            case '-f' '--format' '-q' '--quality' '-r' '--resize' '--size' '-o' '--outdir' '--output-dir' '-s' '--suffix' '-l' '--level' '--on-conflict' '--prefix' '--files-from' '--files-from0' '--from' '--to'
+            case '-f' '--format' '-q' '--quality' '-r' '--resize' '--size' '-o' '--outdir' '--output-dir' '-s' '--suffix' '-l' '--level' '--on-conflict' '--prefix' '--preset' '--files-from' '--files-from0' '--from' '--to'
                 set skip 1
             case '-*'
                 continue
             case '*'
                 echo $t
+        end
+    end
+end
+
+# Preset names for --preset: the file names in the presets directory
+# (~/.config/egomat/presets, or under XDG_CONFIG_HOME), one file per preset.
+function __fish_egomat_presets
+    set -l dir "$HOME/.config/egomat/presets"
+    if set -q XDG_CONFIG_HOME
+        set dir "$XDG_CONFIG_HOME/egomat/presets"
+    end
+    for p in $dir/*
+        if test -f "$p"
+            basename -- "$p"
         end
     end
 end
@@ -70,6 +84,7 @@ complete -c egomat -n '__fish_seen_subcommand_from convert' -s f -l format -x -a
 complete -c egomat -n '__fish_seen_subcommand_from optimize' -s l -l level -x -a 'light lossless fast balanced normal default mid aggressive max maximum strong heavy' -d 'optimization level'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -s o -l outdir -l output-dir -r -f -a '(__fish_complete_directories)' -d 'output directory'
 complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l on-conflict -x -a 'rename skip overwrite ask' -d 'what to do when the output exists'
+complete -c egomat -n '__fish_seen_subcommand_from convert optimize resize' -l preset -x -a '(__fish_egomat_presets)' -d 'apply the named preset defaults'
 complete -c egomat -n '__fish_seen_subcommand_from install uninstall' -l prefix -r -f -a '(__fish_complete_directories)' -d 'install under DIR'
 
 # Per-command options.

@@ -250,9 +250,10 @@ progress = auto
 | `progress` | `--no-progress` and `EGOMAT_PROGRESS` | `auto`, `on`, or `off` |
 
 Precedence is fixed and predictable: an option given on the command line
-wins over the file, and the file wins over the built-in defaults. The
-environment keeps the precedence it already had: an exported
-`EGOMAT_PROGRESS` beats the file's `progress` setting.
+wins over the selected preset, which wins over the file, which wins over
+the built-in defaults. The environment keeps the precedence it already
+had: an exported `EGOMAT_PROGRESS` beats the `progress` setting of either
+file.
 
 Values are read as data, never evaluated: nothing in a value is expanded or
 sourced, so a value cannot execute shell code. An unknown key or an invalid
@@ -267,6 +268,33 @@ A missing file at the default location is not an error — without one,
 everything behaves as before. Use `--config FILE` (before the command, as a
 global option) or the `EGOMAT_CONFIG` environment variable to read a
 different file; a file named that way must exist and be readable.
+
+### Presets
+
+The same `key = value` format holds named presets: one file per preset in
+`~/.config/egomat/presets/NAME` (or `$XDG_CONFIG_HOME/egomat/presets/NAME`),
+taking the same keys as the configuration file. `convert`, `optimize`, and
+`resize` apply one with `--preset NAME`. A preset sits between the
+configuration file and the command line: a key it sets replaces the file's
+value, a key it does not mention keeps the file's value (or the built-in
+default), and every explicit flag still wins over the preset.
+
+```console
+$ cat ~/.config/egomat/presets/web
+format = webp
+quality = 82
+$ egomat convert --preset web --dry-run -- photo.jpg
+would convert: photo.jpg -> photo.webp (format webp, quality 82; ...)
+```
+
+A preset name is a plain file name — letters, digits, `.`, `_`, `-` — so it
+can never reach outside the presets directory. A name that is not a plain
+file name, a name with no preset file, or a preset with an invalid line
+stops the command before any file is touched (exit 2), and the message
+names the file and the line number. Preset files are read as data exactly
+like the configuration file: nothing in them is evaluated, so a value
+cannot execute anything. `--dry-run` shows what a preset does without
+writing anything.
 
 ## Exit codes
 

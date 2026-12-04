@@ -795,10 +795,7 @@ check_input_to() {
 # patterns and never reach a shell parser, so a value cannot execute
 # anything. An unknown key or invalid value stops the command before any
 # file is touched (exit 2), with the file name and line number in the
-# message. Precedence is fixed: command-line flags win over this file, and
-# this file wins over the built-in defaults. The environment keeps its own
-# precedence where it already applied: EGOMAT_PROGRESS beats the file's
-# progress setting, because the file is the one that may set it.
+# message.
 #
 # The file lives at ${XDG_CONFIG_HOME:-$HOME/.config}/egomat/config, or
 # wherever --config (or EGOMAT_CONFIG) points. A missing file at the default
@@ -806,6 +803,17 @@ check_input_to() {
 # readable. Values may be wrapped in one pair of double or single quotes,
 # and a leading ~ in output-dir is expanded to the home directory; nothing
 # else in a value is expanded or interpreted.
+#
+# The same format holds named presets: one file per preset in
+# ${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets/NAME, selected with
+# --preset NAME on convert, optimize, or resize and read on top of the
+# configuration file, so a favourite combination of settings is one short
+# flag away. Precedence is fixed and predictable: command-line flags
+# override the selected preset, which overrides the user defaults in the
+# configuration file, which override the built-in defaults. The
+# environment keeps its own precedence where it already applied:
+# EGOMAT_PROGRESS beats the progress setting of either file, because the
+# files are the ones that may set it.
 # ---------------------------------------------------------------------------
 CFG_FORMAT=""
 CFG_QUALITY=""
@@ -825,6 +833,72 @@ egomat_config_path() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Presets. A named preset is a "key = value" file beside the configuration
+# file, in ${XDG_CONFIG_HOME:-~/.config}/egomat/presets/NAME, taking the
+# same settings the configuration file takes. --preset NAME reads it on
+# top of the configuration file and below the command-line flags.
+# ---------------------------------------------------------------------------
+EGOMAT_PRESET=""
+
+# Print the directory named presets are read from.
+egomat_preset_dir() {
+  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets"
+}
+
+# Fill EGOMAT_PRESET with the name given to --preset in the arguments,
+# before the real option loop runs: the preset supplies defaults that those
+# flags overwrite, so it must be loaded first whichever side of the flags
+# --preset stands on. The last --preset wins. The value of an option that
+# takes one is never mistaken for the flag, and arguments after "--" are
+# files. A --preset without a value is left to the option loop, which
+# reports it.
+args_preset_scan() {
+  local a
+  EGOMAT_PRESET=""
+  while [ $# -gt 0 ]; do
+    a=$1
+    case $a in
+      --)
+        break ;;
+      --preset=*)
+        EGOMAT_PRESET=${a#*=}
+        shift ;;
+      --preset)
+        if [ $# -ge 2 ]; then
+          EGOMAT_PRESET=$2
+          shift 2
+        else
+          break
+        fi ;;
+      --files-from|--files-from0|--config|-f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|--on-conflict|-l|--level)
+        # Skip this option's value, so a value that spells "--preset" is
+        # never read as the flag.
+        if [ $# -ge 2 ]; then
+          shift 2
+        else
+          break
+        fi ;;
+      *)
+        shift ;;
+    esac
+  done
+}
+
+# Assign the preset file of the name $2 to the variable $1. A preset name
+# is only ever a plain file name — letters, digits, ".", "_", "-" — so a
+# name can never reach outside the presets directory.
+egomat_preset_file_to() {
+  local _var=$1 _name=$2 _dir
+  case $_name in
+    ''|.|..|*[!A-Za-z0-9._-]*)
+      die_usage "invalid preset name '$_name': a preset name uses only letters, digits, '.', '_' and '-'"
+      ;;
+  esac
+  _dir=$(egomat_preset_dir)
+  printf -v "$_var" '%s/%s' "$_dir" "$_name"
+}
+
 # Accept the usual spellings of a boolean; print 1 or 0.
 cfg_bool_to() {
   case $(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z') in
@@ -834,29 +908,14 @@ cfg_bool_to() {
   esac
 }
 
-# Read and validate the configuration file, filling the CFG_* variables.
-# Called once by each command that consumes defaults, before its own option
-# parsing: every explicit flag then overwrites the value it controls.
-egomat_load_config() {
-  CFG_FORMAT=""
-  CFG_QUALITY=""
-  CFG_LEVEL=""
-  CFG_OUTDIR=""
-  CFG_CONFLICT=""
-  CFG_BACKUP=""
-  CFG_KEEP_METADATA=""
-  CFG_JOBS=""
-  local file line n=0 key value
+# Read and validate one "key = value" settings file into the CFG_*
+# defaults. $1 is the file and $2 names it in the messages ("configuration
+# file" or "preset file"). A key set in a later file replaces the value an
+# earlier one wrote: the selected preset is read after the configuration
+# file for exactly that reason.
+egomat_read_settings_file() {
+  local file=$1 desc=$2 line n=0 key value s
   local -a seen=()
-  file=$(egomat_config_path)
-  if [ ! -f "$file" ]; then
-    # An explicitly named file must exist and be readable; the default
-    # location may simply be absent.
-    [ -n "${EGOMAT_CONFIG:-}" ] &&
-      die_usage "configuration file not found: $file"
-    return 0
-  fi
-  [ -r "$file" ] || die_usage "cannot read configuration file: $file"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     line=${line%$'\r'}
@@ -869,7 +928,7 @@ egomat_load_config() {
         value=${line#*=}
         ;;
       *)
-        die_usage "configuration file $file, line $n: expected \"key = value\""
+        die_usage "$desc $file, line $n: expected \"key = value\""
         ;;
     esac
     key=${key#"${key%%[![:space:]]*}"}
@@ -890,39 +949,38 @@ egomat_load_config() {
         "'"*"'") value=${value#\'}; value=${value%\'} ;;
       esac
     fi
-    local s
     for s in "${seen[@]}"; do
       [ "$s" = "$key" ] &&
-        die_usage "configuration file $file, line $n: \"$key\" is set more than once"
+        die_usage "$desc $file, line $n: \"$key\" is set more than once"
     done
     seen+=("$key")
     case $key in
       format)
         CFG_FORMAT=$(norm_format "$value")
         format_supported "$CFG_FORMAT" ||
-          die_usage "configuration file $file, line $n: format must be one of: $EGOMAT_TARGETS"
+          die_usage "$desc $file, line $n: format must be one of: $EGOMAT_TARGETS"
         ;;
       quality)
         case $value in
           *[!0-9]*|'')
-            die_usage "configuration file $file, line $n: quality must be a number between 1 and 100" ;;
+            die_usage "$desc $file, line $n: quality must be a number between 1 and 100" ;;
           ??????????*)
-            die_usage "configuration file $file, line $n: quality must be a number between 1 and 100" ;;
+            die_usage "$desc $file, line $n: quality must be a number between 1 and 100" ;;
         esac
         [ "$value" -ge 1 ] && [ "$value" -le 100 ] ||
-          die_usage "configuration file $file, line $n: quality must be a number between 1 and 100"
+          die_usage "$desc $file, line $n: quality must be a number between 1 and 100"
         CFG_QUALITY=$value
         ;;
       level)
         CFG_LEVEL=$(norm_level "$value")
         [ -n "$CFG_LEVEL" ] ||
-          die_usage "configuration file $file, line $n: level must be one of: light, balanced, aggressive"
+          die_usage "$desc $file, line $n: level must be one of: light, balanced, aggressive"
         ;;
       output-dir)
         [ -n "$value" ] ||
-          die_usage "configuration file $file, line $n: output-dir must not be empty"
+          die_usage "$desc $file, line $n: output-dir must not be empty"
         [ "$(sanitize_display "$value")" = "$value" ] ||
-          die_usage "configuration file $file, line $n: output-dir must not contain control characters"
+          die_usage "$desc $file, line $n: output-dir must not contain control characters"
         # A leading ~ means the home directory, the one expansion a text
         # editor's "~/web" expects. Nothing else is expanded.
         case $value in
@@ -933,42 +991,79 @@ egomat_load_config() {
         ;;
       on-conflict)
         CFG_CONFLICT=$(norm_conflict "$value") ||
-          die_usage "configuration file $file, line $n: on-conflict must be one of: rename, skip, overwrite, ask"
+          die_usage "$desc $file, line $n: on-conflict must be one of: rename, skip, overwrite, ask"
         ;;
       backup)
         CFG_BACKUP=$(cfg_bool_to "$value") ||
-          die_usage "configuration file $file, line $n: backup expects yes or no"
+          die_usage "$desc $file, line $n: backup expects yes or no"
         ;;
       keep-metadata)
         CFG_KEEP_METADATA=$(cfg_bool_to "$value") ||
-          die_usage "configuration file $file, line $n: keep-metadata expects yes or no"
+          die_usage "$desc $file, line $n: keep-metadata expects yes or no"
         ;;
       jobs)
         case $value in
           *[!0-9]*|'')
-            die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64" ;;
+            die_usage "$desc $file, line $n: jobs must be a number between 1 and 64" ;;
           ?????*)
-            die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64" ;;
+            die_usage "$desc $file, line $n: jobs must be a number between 1 and 64" ;;
         esac
         [ "$value" -ge 1 ] && [ "$value" -le 64 ] ||
-          die_usage "configuration file $file, line $n: jobs must be a number between 1 and 64"
+          die_usage "$desc $file, line $n: jobs must be a number between 1 and 64"
         CFG_JOBS=$value
         ;;
       progress)
         case $(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') in
           auto|on|off) value=$(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') ;;
           *)
-            die_usage "configuration file $file, line $n: progress must be one of: auto, on, off" ;;
+            die_usage "$desc $file, line $n: progress must be one of: auto, on, off" ;;
         esac
         # The environment keeps its precedence: an EGOMAT_PROGRESS that the
         # caller exported is not overridden by the file.
         [ "$_EGOMAT_PROGRESS_FROM_ENV" -eq 1 ] || EGOMAT_PROGRESS=$value
         ;;
       *)
-        die_usage "configuration file $file, line $n: unknown setting \"$key\" (known settings: format, quality, level, output-dir, on-conflict, backup, keep-metadata, jobs, progress)"
+        die_usage "$desc $file, line $n: unknown setting \"$key\" (known settings: format, quality, level, output-dir, on-conflict, backup, keep-metadata, jobs, progress)"
         ;;
     esac
   done <"$file"
+}
+
+# Fill the CFG_* variables from the configuration file and the selected
+# preset. Called once by each command that consumes defaults, before its
+# own option parsing: every explicit flag then overwrites the value it
+# controls, so the layers stay predictable (command-line flags > selected
+# preset > configuration file > built-in defaults).
+egomat_load_config() {
+  CFG_FORMAT=""
+  CFG_QUALITY=""
+  CFG_LEVEL=""
+  CFG_OUTDIR=""
+  CFG_CONFLICT=""
+  CFG_BACKUP=""
+  CFG_KEEP_METADATA=""
+  CFG_JOBS=""
+  local file pfile
+  file=$(egomat_config_path)
+  if [ -f "$file" ]; then
+    [ -r "$file" ] || die_usage "cannot read configuration file: $file"
+    egomat_read_settings_file "$file" "configuration file"
+  elif [ -n "${EGOMAT_CONFIG:-}" ]; then
+    # An explicitly named file must exist and be readable; the default
+    # location may simply be absent.
+    die_usage "configuration file not found: $file"
+  fi
+  # The selected preset sits on top of the user defaults: a key it sets
+  # replaces the configuration file's value, and the next explicit flag
+  # replaces it again.
+  if [ -n "${EGOMAT_PRESET:-}" ]; then
+    egomat_preset_file_to pfile "$EGOMAT_PRESET"
+    if [ ! -f "$pfile" ]; then
+      die_usage "preset not found: $EGOMAT_PRESET (expected a file at $pfile)"
+    fi
+    [ -r "$pfile" ] || die_usage "cannot read preset: $pfile"
+    egomat_read_settings_file "$pfile" "preset file"
+  fi
 }
 
 # ---------------------------------------------------------------------------

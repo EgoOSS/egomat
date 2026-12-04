@@ -120,11 +120,17 @@ Configuration:
 
   Blank lines and whole-line # comments are ignored. An unknown key or
   invalid value stops the command before any file is touched, with the
-  file name and line number in the message. Command-line flags override
-  the file, and the file overrides the built-in defaults; the
-  EGOMAT_PROGRESS environment variable overrides the file's progress
-  setting. Values are read as data, never evaluated, and a leading ~
-  in output-dir is expanded to the home directory.
+  file name and line number in the message. Values are read as data,
+  never evaluated, and a leading ~ in output-dir is expanded to the
+  home directory.
+
+  The same format holds named presets: one file per preset in
+  ~/.config/egomat/presets/NAME (or under XDG_CONFIG_HOME), applied
+  with --preset NAME on convert, optimize, or resize. Precedence is
+  fixed: command-line flags override the selected preset, which
+  overrides the configuration file, which overrides the built-in
+  defaults. The EGOMAT_PROGRESS environment variable overrides the
+  progress setting of either file.
 
 Batches of more than one file prefix each per-file message with its
 position, "[3/12]", and draw a one-line progress display with the file
@@ -174,6 +180,9 @@ Usage:
   $EGOMAT_NAME convert [options] -- FILE...
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -f, --format FMT     target format, required: $EGOMAT_TARGETS
                        ("jpeg", "jpe", and "jfif" mean jpg,
                        "tif" means tiff; a leading dot
@@ -227,8 +236,10 @@ Options:
 
 Behaviour:
   The defaults of -f, -q, -o, -s, and --on-conflict can be stored in the
-  configuration file (see Configuration in "egomat help" or docs/usage.md);
-  an explicit flag always wins over the file.
+  configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Conversion never writes over the source. Converting photo.jpg to WebP
   writes photo.webp next to it; converting to the same format writes
   photo-egomat.<fmt>. Existing outputs are handled by --on-conflict:
@@ -298,6 +309,9 @@ Usage:
   $EGOMAT_NAME optimize [options] -- FILE...
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -l, --level LEVEL    light | balanced | aggressive (default: balanced)
                        (aliases: lossless/fast, normal/mid,
                        max/heavy; light is lossless, balanced makes a
@@ -336,8 +350,10 @@ Options:
 
 Behaviour:
   The defaults of -l, -o, -s, --on-conflict, and --backup can be stored in
-  the configuration file (see Configuration in "egomat help" or
-  docs/usage.md); an explicit flag always wins over the file.
+  the configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Each file is optimised on a temporary copy first. The source (or the
   requested output copy) is written only when the candidate is nonempty,
   still readable as an image, and smaller than the input. Without
@@ -397,6 +413,9 @@ GEOMETRY is ImageMagick size syntax, for example:
   x1080      height of 1080 pixels, preserve aspect ratio
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -q, --quality N      quality 1-100 when the copy is re-encoded with a
                        lossy codec (jpg, webp, avif); default: the
                        backend's own (jpg 88, webp 82, avif 60). A
@@ -437,8 +456,10 @@ Options:
 
 Behaviour:
   The defaults of -q, -o, -s, and --on-conflict can be stored in the
-  configuration file (see Configuration in "egomat help" or docs/usage.md);
-  an explicit flag always wins over the file.
+  configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
   photo-resized.jpg next to the source. The format written is the one
   the contents have, not the one the name claims: a PNG called photo.jpg
