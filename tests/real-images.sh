@@ -40,6 +40,11 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/egomat-real-images.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$TMP"' EXIT
 mkdir -p -- "$TMP/input" "$TMP/originals" "$TMP/converted/png"
 
+# A user's real configuration file must not leak defaults into this run.
+mkdir -p -- "$TMP/config"
+: >"$TMP/config/empty"
+export EGOMAT_CONFIG="$TMP/config/empty"
+
 fails=0
 checks=0
 pass() { checks=$((checks + 1)); printf '  ok   %s\n' "$1"; }
@@ -87,6 +92,13 @@ same_dimensions() {
   [[ $before_width =~ ^[0-9]+$ && $before_height =~ ^[0-9]+$ &&
      $after_width =~ ^[0-9]+$ && $after_height =~ ^[0-9]+$ ]] || return 1
   [ "$before_width" -eq "$after_width" ] && [ "$before_height" -eq "$after_height" ]
+}
+
+is_png() {
+  local info format
+  info=$(image_info "$1") || return 1
+  read -r format _ <<<"$info"
+  [ "$format" = PNG ]
 }
 
 same_format_dimensions() {
@@ -146,6 +158,30 @@ for i in "${!work_images[@]}"; do
   check "conversion left sample $((i + 1)) unchanged" cmp -s "$source" "${snapshots[$i]}"
 done
 
+# A configuration file can supply the defaults of a real conversion: the
+# target format and output directory come from the file, and an explicit
+# flag still wins over the file.
+mkdir -p -- "$TMP/converted/cfg"
+printf 'format = png\nquality = 85\noutput-dir = %s\n' "$TMP/converted/cfg" >"$TMP/config/real"
+check "configuration defaults drive a real conversion" bash -c \
+  "EGOMAT_CONFIG='$TMP/config/real' bash '$EGOMAT' convert -- '${work_images[0]}'"
+check "configuration-driven output is a real PNG" \
+  is_png "$(output_for "${work_images[0]}" "$TMP/converted/cfg" png)"
+check "an explicit flag beats the configuration value" bash -c \
+  "env EGOMAT_CONFIG='$TMP/config/real' bash '$EGOMAT' convert --dry-run -q 70 -- '${work_images[0]}' 2>&1 | grep -q 'quality 70'"
+
+# A named preset sits on top of the configuration file and below the
+# command line: it can supply the defaults of a real conversion, and an
+# explicit flag still wins over the preset.
+mkdir -p -- "$TMP/converted/preset" "$TMP/config/xdg/egomat/presets"
+printf 'format = png\nquality = 85\noutput-dir = %s\n' "$TMP/converted/preset" >"$TMP/config/xdg/egomat/presets/plain"
+check "a preset drives a real conversion" bash -c \
+  "env XDG_CONFIG_HOME='$TMP/config/xdg' EGOMAT_CONFIG='$TMP/config/empty' bash '$EGOMAT' convert --preset plain -- '${work_images[0]}'"
+check "preset-driven output is a real PNG" \
+  is_png "$(output_for "${work_images[0]}" "$TMP/converted/preset" png)"
+check "an explicit flag beats the preset value" bash -c \
+  "env XDG_CONFIG_HOME='$TMP/config/xdg' EGOMAT_CONFIG='$TMP/config/empty' bash '$EGOMAT' convert --dry-run --preset plain -q 70 -- '${work_images[0]}' 2>&1 | grep -q 'quality 70'"
+
 # --verbose names the backend that handled a real conversion.
 mkdir -p -- "$TMP/converted/verbose"
 check "verbose conversion names the backend for a real photo" bash -c \
@@ -158,7 +194,24 @@ check "info reports properties for a real photo" bash -c \
    grep -q 'pixels .*: ' '$TMP/info.txt' &&
    grep -q 'megapixels .*: ' '$TMP/info.txt' &&
    grep -q 'color space .*: ' '$TMP/info.txt' &&
-   grep -q 'bit depth .*: ' '$TMP/info.txt'"
+   grep -q 'bit depth .*: ' '$TMP/info.txt' &&
+   grep -q 'metadata .*: exif: \(yes\|no\), icc: \(yes\|no\), location: \(yes\|no\)' '$TMP/info.txt'"
+
+# Several real photos in one run are listed as one compact table with a
+# total line, and the table on stdout is only data.
+check "info lists real images as a compact table" bash -c \
+  "bash '$EGOMAT' info --recursive '$TMP/input' '$TMP/converted/png' >'$TMP/info-table.txt' &&
+   grep -q '^file  *format  *pixels  *size' '$TMP/info-table.txt' &&
+   grep -q ' total$' '$TMP/info-table.txt' &&
+   [ \"\$(grep -c '[0-9]x[0-9]' '$TMP/info-table.txt')\" -ge 2 ]"
+
+# --json reports the same facts as one document per run: one object per
+# input, with the real sample names (spaces and a leading dash) escaped.
+check "info --json reports real photos" bash -c \
+  "bash '$EGOMAT' info --json --recursive '$TMP/input' >'$TMP/info.json' &&
+   grep -q '\"schema\": \"egomat.info/1\"' '$TMP/info.json' &&
+   grep -q '\"format\": \"jpg\"' '$TMP/info.json' &&
+   grep -q 'photo with spaces.jpg' '$TMP/info.json'"
 
 # AVIF is optional: run the real conversion when this ImageMagick build can
 # both read and write AVIF, then verify the encoded image and source.

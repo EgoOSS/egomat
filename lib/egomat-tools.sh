@@ -49,7 +49,14 @@ im() {
 #   EGOMAT_IMG_ORIENT       orientation name, only when the file states one
 #   EGOMAT_IMG_FRAMES       frame count
 #   EGOMAT_IMG_DURATION_CS  duration in centiseconds (animated or timed media)
+#   EGOMAT_IMG_EXIF         yes | no | empty (EXIF profile present)
+#   EGOMAT_IMG_ICC          yes | no | empty (ICC profile present)
+#   EGOMAT_IMG_LOCATION     yes | no | empty (EXIF GPS location data present)
 #   EGOMAT_IMG_READER       which reader reported the properties
+#
+# Metadata presence is reduced to yes/no markers: profile names and EXIF GPS
+# tag pointers are inspected but their values are never kept, printed, or
+# logged, so `egomat info` cannot expose private tag contents.
 EGOMAT_IMG_W=""
 EGOMAT_IMG_H=""
 EGOMAT_IMG_DEPTH=""
@@ -58,6 +65,9 @@ EGOMAT_IMG_COLOR=""
 EGOMAT_IMG_ORIENT=""
 EGOMAT_IMG_FRAMES=""
 EGOMAT_IMG_DURATION_CS=""
+EGOMAT_IMG_EXIF=""
+EGOMAT_IMG_ICC=""
+EGOMAT_IMG_LOCATION=""
 EGOMAT_IMG_READER=""
 
 # True for a plain non-negative integer of at most 10 digits.
@@ -77,6 +87,17 @@ _img_name_ok() {
   [ "${#1}" -le 32 ]
 }
 
+# Clear the EGOMAT_IMG_* properties. Every input starts from an empty set:
+# a property no reader reports for this image must never be left over from
+# the previous one.
+egomat_img_props_reset() {
+  EGOMAT_IMG_W=""; EGOMAT_IMG_H=""; EGOMAT_IMG_DEPTH=""
+  EGOMAT_IMG_ALPHA=""; EGOMAT_IMG_COLOR=""; EGOMAT_IMG_ORIENT=""
+  EGOMAT_IMG_FRAMES=""; EGOMAT_IMG_DURATION_CS=""
+  EGOMAT_IMG_EXIF=""; EGOMAT_IMG_ICC=""; EGOMAT_IMG_LOCATION=""
+  EGOMAT_IMG_READER=""
+}
+
 # Fill the EGOMAT_IMG_* properties for one image file from the readers that
 # can open it: ImageMagick first (one "identify -format" pass per frame that
 # also counts frames and sums the frame delays), then ffprobe. The file is
@@ -84,21 +105,24 @@ _img_name_ok() {
 # when no reader could open it.
 egomat_img_props() {
   local _p=$1 _out="" _m _line _n=0 _ticks=0
-  local _wh="" _a="" _chan="" _col="" _ori="" _tick="" _rest=""
-  local _w="" _h="" _z="" _alpha="" _int="" _frac=""
-  EGOMAT_IMG_W=""; EGOMAT_IMG_H=""; EGOMAT_IMG_DEPTH=""
-  EGOMAT_IMG_ALPHA=""; EGOMAT_IMG_COLOR=""; EGOMAT_IMG_ORIENT=""
-  EGOMAT_IMG_FRAMES=""; EGOMAT_IMG_DURATION_CS=""; EGOMAT_IMG_READER=""
+  local _wh="" _a="" _chan="" _col="" _ori="" _tick="" _rest="" _prof="" _gps=""
+  local _w="" _h="" _z="" _wrest="" _alpha="" _int="" _frac=""
+  # One identify pass reports the geometry and the metadata presence fields.
+  # ImageMagick lists embedded profile names (%[profiles]) and exposes an EXIF
+  # GPS IFD pointer (%[exif:GPSInfo]) when location data is present; both are
+  # scalar, so they cannot break the newline-per-frame parsing below.
+  local _fmt='%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T|%[profiles]|%[exif:GPSInfo]\n'
+  egomat_img_props_reset
   safe_path_to _p "$_p"
   im_safe_source "$_p"
   _p=$EGOMAT_IM_SOURCE
   if _m=$(detect_magick); then
     if [ "$_m" = magick ]; then
-      _out=$(magick identify -quiet -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' "$_p" 2>/dev/null)
+      _out=$(magick identify -quiet -format "$_fmt" "$_p" 2>/dev/null)
     elif have identify; then
-      _out=$(identify -quiet -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' "$_p" 2>/dev/null)
+      _out=$(identify -quiet -format "$_fmt" "$_p" 2>/dev/null)
     else
-      _out=$(im "$_p" -format '%w %h %z|%A|%[channels]|%[colorspace]|%[orientation]|%T\n' info: 2>/dev/null)
+      _out=$(im "$_p" -format "$_fmt" info: 2>/dev/null)
     fi
   fi
   if [ -n "$_out" ]; then
@@ -110,7 +134,7 @@ egomat_img_props() {
 $_line
 EOF
       if [ "$_n" -eq 1 ]; then
-        read -r _w _h _z _rest <<EOF
+        read -r _w _h _z _wrest <<EOF
 $_wh
 EOF
         if _img_num_ok "$_w" && [ "$_w" -gt 0 ]; then EGOMAT_IMG_W=$_w; fi
@@ -138,6 +162,24 @@ EOF
           ''|Undefined) ;;
           *) if _img_name_ok "$_ori"; then EGOMAT_IMG_ORIENT=$_ori; fi ;;
         esac
+        # Metadata presence, never values: profile names tell us whether EXIF
+        # and ICC profiles are embedded, and a GPS IFD pointer tells us about
+        # location data. Only these yes/no markers leave this function.
+        _prof=${_rest%%|*}
+        _gps=${_rest#*|}
+        case ",${_prof,,}," in
+          *',exif,'*) EGOMAT_IMG_EXIF=yes ;;
+          *)          EGOMAT_IMG_EXIF=no ;;
+        esac
+        case ",${_prof,,}," in
+          *',icc,'*) EGOMAT_IMG_ICC=yes ;;
+          *)         EGOMAT_IMG_ICC=no ;;
+        esac
+        if _img_num_ok "$_gps" && [ "$_gps" -gt 0 ]; then
+          EGOMAT_IMG_LOCATION=yes
+        else
+          EGOMAT_IMG_LOCATION=no
+        fi
       fi
       if _img_num_ok "$_tick"; then
         _ticks=$((_ticks + 10#$_tick))

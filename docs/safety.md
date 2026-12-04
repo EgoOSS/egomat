@@ -25,3 +25,9 @@ Optimizing a symbolic link writes through the link to the file it points
 at: the link itself survives, and the mode of the original file is kept.
 The installer replaces a symbolic link planted in the install tree instead
 of writing through it.
+
+The launcher and the installer resolve their own location with `cd`, so
+they clear `CDPATH` before that search: a relative invocation (`bin/egomat`,
+`checkout/install.sh`) cannot be sent to another tree that holds the same
+directory name, and therefore cannot load that tree's libraries or install
+its payload by accident.

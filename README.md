@@ -29,8 +29,8 @@ Convert, resize, optimize, and inspect images from the terminal or from your
 file manager. Egomat is plain Bash (no build step) and delegates the actual
 image work to the tools you already have (ImageMagick, FFmpeg, `cwebp`,
 `jpegoptim`, and friends), so it never overwrites your originals by accident.
-An optional Go companion, `egomat-gui`, adds a small window and system-tray app
-on top of the same commands. It is maintained in its own repository.
+An optional Go companion, [`egomat-gui`](https://github.com/EgoOSS/egomat-gui),
+adds a small window and system-tray app on top of the same commands.
 
 ## Features
 
@@ -39,12 +39,22 @@ on top of the same commands. It is maintained in its own repository.
 - **Resize** with ImageMagick-style geometry, in place or to a new file.
 - **Optimize** at `light`, `balanced`, or `aggressive` levels, with backups.
 - **Inspect** any image with `egomat info`: format, dimensions, megapixels,
-  aspect ratio, color space, bit depth, alpha, orientation, frames, and
-  size, as far as the installed readers can see.
+  aspect ratio, color space, bit depth, alpha, orientation, frames, metadata
+  presence (EXIF, ICC, location), and size, as far as the installed readers
+  can see. Values stay private: only presence is reported. Several files
+  are listed as one compact table with a total; errors stay on stderr.
+  `egomat info --json` reports the same facts as one versioned JSON object
+  per input, for scripts.
 - **Identify** every input by its contents: a misleading name is warned
   about and never trusted.
 - **Batch** whole folders or file lists, with a live progress display, clear
   per-file messages, and a summary of what was converted, skipped, or failed.
+- **Configurable defaults**: keep format, quality, optimization level, output
+  directory, conflict policy, backups, and metadata choices in
+  `~/.config/egomat/config`, bundle whole combinations as named presets in
+  `~/.config/egomat/presets/` and apply one with `--preset NAME`; the
+  precedence is fixed — command-line flags override the preset, which
+  overrides the configuration file, which overrides the built-in defaults.
 - **Right-click actions** for Dolphin, Nautilus, Nemo, Thunar, and Caja.
 
 ## Quick start
@@ -79,7 +89,7 @@ For a system install, the GUI build, updating, and uninstalling, see
 | Guide | What it covers |
 | --- | --- |
 | [Installation](docs/installation.md) | Prerequisites, user/system installs, `--gui`, updating, uninstalling. |
-| [Usage](docs/usage.md) | `convert`, `optimize`, `resize`, `info`, folders, file lists, exit codes. |
+| [Usage](docs/usage.md) | `convert`, `optimize`, `resize`, `info`, folders, file lists, JSON output, exit codes. |
 | [Optimization](docs/optimization.md) | How it decides to keep a result and what each level does. |
 | [Desktop and GUI](docs/desktop-and-gui.md) | File-manager actions and the optional tray app. |
 | [Dependencies](docs/dependencies.md) | Which encoder/optimizer tools do what. |

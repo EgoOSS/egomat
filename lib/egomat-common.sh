@@ -158,8 +158,14 @@ egomat_fail_fast_stop() {
 # and EGOMAT_PROGRESS=on forces it on. Everything else printed during the
 # batch — log lines, conflict prompts, dry-run plans, the closing summary —
 # erases the line first, so output never interleaves with it.
+# EGOMAT_PROGRESS set in the caller's environment outranks the configuration
+# file's progress setting, so the origin of the value is remembered here.
 # ---------------------------------------------------------------------------
-EGOMAT_PROGRESS=${EGOMAT_PROGRESS:-auto}
+_EGOMAT_PROGRESS_FROM_ENV=0
+case ${EGOMAT_PROGRESS+x} in
+  x) _EGOMAT_PROGRESS_FROM_ENV=1 ;;
+  *) EGOMAT_PROGRESS=auto ;;
+esac
 
 _EGOMAT_PROGRESS_ON=0
 _EGOMAT_PROGRESS_DRAWN=0
@@ -287,6 +293,125 @@ sanitize_display() {
   printf '%s' "${1-}" |
     LC_ALL=C tr -d '\000-\037\177' |
     LC_ALL=C sed 's/\xc2[\x80-\x9f]//g'
+}
+
+# ---------------------------------------------------------------------------
+# JSON output. `info --json` prints one JSON document on standard output;
+# these helpers turn values into JSON text so a file name can never break
+# the document or rewrite a terminal that shows it.
+# ---------------------------------------------------------------------------
+
+# Assign to $1 the JSON string body of $2: the exact text of the value with
+# quote, backslash, and control characters escaped, ready to sit between the
+# quotes of a JSON string. Control characters are escaped here instead of
+# stripped (compare sanitize_display), so the reported name keeps its exact
+# text while no escape sequence can reach a terminal through the output.
+# Bytes that are not part of a well-formed UTF-8 sequence are escaped as
+# \u00XX (their Latin-1 reading), and the UTF-8 C1 controls U+0080-U+009F
+# the same way, so whatever the name holds the document stays valid UTF-8
+# JSON and carries no control character.
+json_str_to() {
+  local LC_ALL=C
+  local _var=$1 _s=${2-}
+  local _out='' _i=0 _n _j _len _cp _nb _hex _ok _c
+  _n=${#_s}
+  while [ "$_i" -lt "$_n" ]; do
+    _c=${_s:_i:1}
+    case $_c in
+      '"') _out+='\"'; _i=$((_i + 1)); continue ;;
+      \\) _out+='\\'; _i=$((_i + 1)); continue ;;
+      $'\b') _out+='\b'; _i=$((_i + 1)); continue ;;
+      $'\t') _out+='\t'; _i=$((_i + 1)); continue ;;
+      $'\n') _out+='\n'; _i=$((_i + 1)); continue ;;
+      $'\f') _out+='\f'; _i=$((_i + 1)); continue ;;
+      $'\r') _out+='\r'; _i=$((_i + 1)); continue ;;
+    esac
+    printf -v _cp '%d' "'$_c"
+    [ "$_cp" -lt 0 ] && _cp=$((_cp + 256))
+    # Plain printable ASCII passes through unchanged.
+    if [ "$_cp" -ge 32 ] && [ "$_cp" -lt 127 ]; then
+      _out+=$_c
+      _i=$((_i + 1))
+      continue
+    fi
+    # Anything else is either a well-formed UTF-8 sequence or a stray byte.
+    _len=0
+    if [ "$_cp" -ge 194 ] && [ "$_cp" -le 244 ]; then
+      if [ "$_cp" -lt 224 ]; then _len=2
+      elif [ "$_cp" -lt 240 ]; then _len=3
+      else _len=4
+      fi
+    fi
+    _ok=0
+    if [ "$_len" -gt 0 ] && [ $((_i + _len)) -le "$_n" ]; then
+      _ok=1
+      for ((_j = 1; _j < _len; _j++)); do
+        printf -v _nb '%d' "'${_s:$((_i + _j)):1}"
+        [ "$_nb" -lt 0 ] && _nb=$((_nb + 256))
+        if [ "$_nb" -lt 128 ] || [ "$_nb" -gt 191 ]; then
+          _ok=0
+          break
+        fi
+        # The lead bytes with a restricted second byte: no overlong E0/F0
+        # forms and no UTF-16 surrogates, so only real characters pass.
+        if [ "$_j" -eq 1 ]; then
+          case $_cp in
+            224) [ "$_nb" -ge 160 ] || _ok=0 ;;
+            237) [ "$_nb" -le 159 ] || _ok=0 ;;
+            240) [ "$_nb" -ge 144 ] || _ok=0 ;;
+            244) [ "$_nb" -le 143 ] || _ok=0 ;;
+          esac
+          [ "$_ok" -eq 1 ] || break
+        fi
+      done
+    fi
+    if [ "$_ok" -eq 1 ]; then
+      if [ "$_len" -eq 2 ] && [ "$_cp" -eq 194 ]; then
+        # U+0080-U+009F: a C1 control, escaped like the C0 ones.
+        printf -v _nb '%d' "'${_s:$((_i + 1)):1}"
+        [ "$_nb" -lt 0 ] && _nb=$((_nb + 256))
+        printf -v _hex '%04x' "$_nb"
+        _out+="\\u$_hex"
+      else
+        _out+=${_s:_i:_len}
+      fi
+      _i=$((_i + _len))
+    else
+      # C0 controls, DEL, and every stray byte: escaped as \u00XX.
+      printf -v _hex '%04x' "$_cp"
+      _out+="\\u$_hex"
+      _i=$((_i + 1))
+    fi
+  done
+  printf -v "$_var" '%s' "$_out"
+}
+
+# Assign to $1 the JSON string literal of $2, quotes included.
+json_quote_to() {
+  local _var=$1 _body=''
+  json_str_to _body "${2-}"
+  printf -v "$_var" '"%s"' "$_body"
+}
+
+# Assign to $1 the JSON string literal of $2, or null when $2 is empty: a
+# value no reader reported is null in the document, never guessed at.
+json_opt_to() {
+  if [ -n "${2-}" ]; then
+    json_quote_to "$1" "$2"
+  else
+    printf -v "$1" 'null'
+  fi
+}
+
+# Assign to $1 the JSON number $2, or null when $2 is empty. Values reach
+# this helper from validated reader output and printf formats, never from a
+# file name.
+json_num_to() {
+  if [ -n "${2-}" ]; then
+    printf -v "$1" '%s' "$2"
+  else
+    printf -v "$1" 'null'
+  fi
 }
 
 # True when -h/--help appears before any "--" separator. The separator
@@ -649,6 +774,296 @@ check_input_to() {
   fi
   log_warn "not a readable image: $_p"
   return 2
+}
+
+# ---------------------------------------------------------------------------
+# Configuration file. A plain "key = value" file can hold the everyday
+# defaults of the file-processing commands so they stop being retyped:
+#
+#   format        target format of convert (png, jpg, webp, avif, ...)
+#   quality       1-100, used by convert and resize for lossy output
+#   level         light | balanced | aggressive, used by optimize
+#   output-dir    directory for new outputs (the --outdir default)
+#   on-conflict   rename | skip | overwrite | ask
+#   backup        yes | no: optimize keeps a FILE.egomat-orig copy
+#   keep-metadata yes | no: convert keeps EXIF/ICC data where it can
+#   jobs          worker count for parallel batches; accepted and
+#                 validated, but parallel batches are not built yet
+#   progress      auto | on | off, like EGOMAT_PROGRESS and --no-progress
+#
+# The file is read as data: values are matched against fixed words and
+# patterns and never reach a shell parser, so a value cannot execute
+# anything. An unknown key or invalid value stops the command before any
+# file is touched (exit 2), with the file name and line number in the
+# message.
+#
+# The file lives at ${XDG_CONFIG_HOME:-$HOME/.config}/egomat/config, or
+# wherever --config (or EGOMAT_CONFIG) points. A missing file at the default
+# location is not an error; a file named explicitly must exist and be
+# readable. Values may be wrapped in one pair of double or single quotes,
+# and a leading ~ in output-dir is expanded to the home directory; nothing
+# else in a value is expanded or interpreted.
+#
+# The same format holds named presets: one file per preset in
+# ${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets/NAME, selected with
+# --preset NAME on convert, optimize, or resize and read on top of the
+# configuration file, so a favourite combination of settings is one short
+# flag away. Precedence is fixed and predictable: command-line flags
+# override the selected preset, which overrides the user defaults in the
+# configuration file, which override the built-in defaults. The
+# environment keeps its own precedence where it already applied:
+# EGOMAT_PROGRESS beats the progress setting of either file, because the
+# files are the ones that may set it.
+# ---------------------------------------------------------------------------
+CFG_FORMAT=""
+CFG_QUALITY=""
+CFG_LEVEL=""
+CFG_OUTDIR=""
+CFG_CONFLICT=""
+CFG_BACKUP=""
+CFG_KEEP_METADATA=""
+CFG_JOBS=""
+
+# Print the configuration file this run reads.
+egomat_config_path() {
+  if [ -n "${EGOMAT_CONFIG:-}" ]; then
+    printf '%s\n' "$EGOMAT_CONFIG"
+  else
+    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/egomat/config"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Presets. A named preset is a "key = value" file beside the configuration
+# file, in ${XDG_CONFIG_HOME:-~/.config}/egomat/presets/NAME, taking the
+# same settings the configuration file takes. --preset NAME reads it on
+# top of the configuration file and below the command-line flags.
+# ---------------------------------------------------------------------------
+EGOMAT_PRESET=""
+
+# Print the directory named presets are read from.
+egomat_preset_dir() {
+  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets"
+}
+
+# Fill EGOMAT_PRESET with the name given to --preset in the arguments,
+# before the real option loop runs: the preset supplies defaults that those
+# flags overwrite, so it must be loaded first whichever side of the flags
+# --preset stands on. The last --preset wins. The value of an option that
+# takes one is never mistaken for the flag, and arguments after "--" are
+# files. A --preset without a value is left to the option loop, which
+# reports it.
+args_preset_scan() {
+  local a
+  EGOMAT_PRESET=""
+  while [ $# -gt 0 ]; do
+    a=$1
+    case $a in
+      --)
+        break ;;
+      --preset=*)
+        EGOMAT_PRESET=${a#*=}
+        shift ;;
+      --preset)
+        if [ $# -ge 2 ]; then
+          EGOMAT_PRESET=$2
+          shift 2
+        else
+          break
+        fi ;;
+      --files-from|--files-from0|--config|-f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|--on-conflict|-l|--level)
+        # Skip this option's value, so a value that spells "--preset" is
+        # never read as the flag.
+        if [ $# -ge 2 ]; then
+          shift 2
+        else
+          break
+        fi ;;
+      *)
+        shift ;;
+    esac
+  done
+}
+
+# Assign the preset file of the name $2 to the variable $1. A preset name
+# is only ever a plain file name — letters, digits, ".", "_", "-" — so a
+# name can never reach outside the presets directory.
+egomat_preset_file_to() {
+  local _var=$1 _name=$2 _dir
+  case $_name in
+    ''|.|..|*[!A-Za-z0-9._-]*)
+      die_usage "invalid preset name '$_name': a preset name uses only letters, digits, '.', '_' and '-'"
+      ;;
+  esac
+  _dir=$(egomat_preset_dir)
+  printf -v "$_var" '%s/%s' "$_dir" "$_name"
+}
+
+# Accept the usual spellings of a boolean; print 1 or 0.
+cfg_bool_to() {
+  case $(printf '%s' "${1-}" | LC_ALL=C tr 'A-Z' 'a-z') in
+    yes|true|on|1) printf '1\n' ;;
+    no|false|off|0) printf '0\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Read and validate one "key = value" settings file into the CFG_*
+# defaults. $1 is the file and $2 names it in the messages ("configuration
+# file" or "preset file"). A key set in a later file replaces the value an
+# earlier one wrote: the selected preset is read after the configuration
+# file for exactly that reason.
+egomat_read_settings_file() {
+  local file=$1 desc=$2 line n=0 key value s
+  local -a seen=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line%"${line##*[![:space:]]}"}
+    case $line in
+      ''|'#'*) continue ;;
+      *=*)
+        key=${line%%=*}
+        value=${line#*=}
+        ;;
+      *)
+        die_usage "$desc $file, line $n: expected \"key = value\""
+        ;;
+    esac
+    key=${key#"${key%%[![:space:]]*}"}
+    key=${key%"${key##*[![:space:]]}"}
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    key=$(printf '%s' "$key" | LC_ALL=C tr 'A-Z' 'a-z')
+    case $key in
+      output_dir) key=output-dir ;;
+      on_conflict) key=on-conflict ;;
+      keep_metadata) key=keep-metadata ;;
+    esac
+    # One pair of matching quotes may wrap the value; only that pair is
+    # removed, so a value can keep embedded quotes.
+    if [ "${#value}" -ge 2 ]; then
+      case $value in
+        '"'*'"') value=${value#\"}; value=${value%\"} ;;
+        "'"*"'") value=${value#\'}; value=${value%\'} ;;
+      esac
+    fi
+    for s in "${seen[@]}"; do
+      [ "$s" = "$key" ] &&
+        die_usage "$desc $file, line $n: \"$key\" is set more than once"
+    done
+    seen+=("$key")
+    case $key in
+      format)
+        CFG_FORMAT=$(norm_format "$value")
+        format_supported "$CFG_FORMAT" ||
+          die_usage "$desc $file, line $n: format must be one of: $EGOMAT_TARGETS"
+        ;;
+      quality)
+        case $value in
+          *[!0-9]*|'')
+            die_usage "$desc $file, line $n: quality must be a number between 1 and 100" ;;
+          ??????????*)
+            die_usage "$desc $file, line $n: quality must be a number between 1 and 100" ;;
+        esac
+        [ "$value" -ge 1 ] && [ "$value" -le 100 ] ||
+          die_usage "$desc $file, line $n: quality must be a number between 1 and 100"
+        CFG_QUALITY=$value
+        ;;
+      level)
+        CFG_LEVEL=$(norm_level "$value")
+        [ -n "$CFG_LEVEL" ] ||
+          die_usage "$desc $file, line $n: level must be one of: light, balanced, aggressive"
+        ;;
+      output-dir)
+        [ -n "$value" ] ||
+          die_usage "$desc $file, line $n: output-dir must not be empty"
+        [ "$(sanitize_display "$value")" = "$value" ] ||
+          die_usage "$desc $file, line $n: output-dir must not contain control characters"
+        # A leading ~ means the home directory, the one expansion a text
+        # editor's "~/web" expects. Nothing else is expanded.
+        case $value in
+          '~') [ -n "$HOME" ] && value=$HOME ;;
+          '~'/*) [ -n "$HOME" ] && value=$HOME${value#'~'} ;;
+        esac
+        CFG_OUTDIR=$value
+        ;;
+      on-conflict)
+        CFG_CONFLICT=$(norm_conflict "$value") ||
+          die_usage "$desc $file, line $n: on-conflict must be one of: rename, skip, overwrite, ask"
+        ;;
+      backup)
+        CFG_BACKUP=$(cfg_bool_to "$value") ||
+          die_usage "$desc $file, line $n: backup expects yes or no"
+        ;;
+      keep-metadata)
+        CFG_KEEP_METADATA=$(cfg_bool_to "$value") ||
+          die_usage "$desc $file, line $n: keep-metadata expects yes or no"
+        ;;
+      jobs)
+        case $value in
+          *[!0-9]*|'')
+            die_usage "$desc $file, line $n: jobs must be a number between 1 and 64" ;;
+          ?????*)
+            die_usage "$desc $file, line $n: jobs must be a number between 1 and 64" ;;
+        esac
+        [ "$value" -ge 1 ] && [ "$value" -le 64 ] ||
+          die_usage "$desc $file, line $n: jobs must be a number between 1 and 64"
+        CFG_JOBS=$value
+        ;;
+      progress)
+        case $(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') in
+          auto|on|off) value=$(printf '%s' "$value" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+          *)
+            die_usage "$desc $file, line $n: progress must be one of: auto, on, off" ;;
+        esac
+        # The environment keeps its precedence: an EGOMAT_PROGRESS that the
+        # caller exported is not overridden by the file.
+        [ "$_EGOMAT_PROGRESS_FROM_ENV" -eq 1 ] || EGOMAT_PROGRESS=$value
+        ;;
+      *)
+        die_usage "$desc $file, line $n: unknown setting \"$key\" (known settings: format, quality, level, output-dir, on-conflict, backup, keep-metadata, jobs, progress)"
+        ;;
+    esac
+  done <"$file"
+}
+
+# Fill the CFG_* variables from the configuration file and the selected
+# preset. Called once by each command that consumes defaults, before its
+# own option parsing: every explicit flag then overwrites the value it
+# controls, so the layers stay predictable (command-line flags > selected
+# preset > configuration file > built-in defaults).
+egomat_load_config() {
+  CFG_FORMAT=""
+  CFG_QUALITY=""
+  CFG_LEVEL=""
+  CFG_OUTDIR=""
+  CFG_CONFLICT=""
+  CFG_BACKUP=""
+  CFG_KEEP_METADATA=""
+  CFG_JOBS=""
+  local file pfile
+  file=$(egomat_config_path)
+  if [ -f "$file" ]; then
+    [ -r "$file" ] || die_usage "cannot read configuration file: $file"
+    egomat_read_settings_file "$file" "configuration file"
+  elif [ -n "${EGOMAT_CONFIG:-}" ]; then
+    # An explicitly named file must exist and be readable; the default
+    # location may simply be absent.
+    die_usage "configuration file not found: $file"
+  fi
+  # The selected preset sits on top of the user defaults: a key it sets
+  # replaces the configuration file's value, and the next explicit flag
+  # replaces it again.
+  if [ -n "${EGOMAT_PRESET:-}" ]; then
+    egomat_preset_file_to pfile "$EGOMAT_PRESET"
+    if [ ! -f "$pfile" ]; then
+      die_usage "preset not found: $EGOMAT_PRESET (expected a file at $pfile)"
+    fi
+    [ -r "$pfile" ] || die_usage "cannot read preset: $pfile"
+    egomat_read_settings_file "$pfile" "preset file"
+  fi
 }
 
 # ---------------------------------------------------------------------------

@@ -772,11 +772,16 @@ cmd_optimize() {
     usage_optimize
     return 0
   fi
-  OPT_LEVEL=balanced
-  OPT_OUTDIR=""
+  # Defaults are layered: built-in < configuration file < selected preset,
+  # and every explicit flag below overwrites the value it controls. The
+  # preset is scanned first because --preset is itself one of those flags.
+  args_preset_scan "$@"
+  egomat_load_config
+  OPT_LEVEL=${CFG_LEVEL:-balanced}
+  OPT_OUTDIR=$CFG_OUTDIR
   OPT_SUFFIX=""
-  OPT_CONFLICT=rename
-  OPT_BACKUP=0
+  OPT_CONFLICT=${CFG_CONFLICT:-rename}
+  OPT_BACKUP=${CFG_BACKUP:-0}
   OPT_FORCE=0
   OPT_RECURSIVE=0
   local -a files=()
@@ -789,6 +794,12 @@ cmd_optimize() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list optimize "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       -l|--level)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_LEVEL=$(norm_level "$2"); shift 2 ;;

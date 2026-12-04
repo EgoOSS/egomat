@@ -4,7 +4,12 @@
 
 set -o pipefail
 
-ROOT=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# ROOT is resolved with cd below, through a possibly relative invocation.
+# Clear CDPATH first so the caller's search path cannot point it at another
+# checkout.
+unset CDPATH
+
+ROOT=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PULL=1
 DRY=0
 MODE=user
@@ -120,7 +125,7 @@ if [ "$PULL" -eq 1 ] && [ "$DRY" -eq 0 ]; then
     printf 'update.sh: run this script from a Git checkout, or pass --no-fetch\n' >&2
     exit 1
   }
-  if [ "$(cd -P "$git_root" && pwd)" != "$ROOT" ]; then
+  if [ "$(cd -P -- "$git_root" && pwd)" != "$ROOT" ]; then
     printf 'update.sh: this script is not at the root of its Git checkout\n' >&2
     exit 1
   fi

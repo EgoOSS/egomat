@@ -37,6 +37,13 @@ fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/egomat-smoke.XXXXXX") || exit 1
 trap 'rm -rf -- "$TMP"' EXIT
 
+# The configuration file must not leak the user's real defaults into the
+# test run: every command below sees an empty file until a check says
+# otherwise with its own EGOMAT_CONFIG.
+mkdir -p -- "$TMP/config"
+: >"$TMP/config/empty"
+export EGOMAT_CONFIG="$TMP/config/empty"
+
 echo "egomat smoke test in $TMP"
 
 # --- fixtures --------------------------------------------------------------
@@ -965,6 +972,163 @@ check "bash completion suggests --no-progress" bash -c "
   _egomat_complete
   [[ \" \${COMPREPLY[*]} \" == *--no-progress* ]]"
 
+# --- configuration file ------------------------------------------------------
+# The XDG configuration file holds the everyday defaults of convert,
+# optimize, and resize: format, quality, level, output-dir, on-conflict,
+# backup, keep-metadata, jobs, and progress. Values are read as data (never
+# sourced), flags win over the file, and an invalid line stops the command
+# with the file name and line number before anything is written.
+cfgd="$TMP/config"
+cfg="$cfgd/file"
+mkdir -p -- "$cfgd/out"
+cp -- "$TMP/photo.png" "$cfgd/a.png"
+
+cat >"$cfg" <<'EOF'
+# egomat configuration
+format = webp
+quality = 82
+
+# alias spelling and quotes work
+on_conflict = "rename"
+jobs = 4
+EOF
+check "config format supplies the target format" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/a.webp'"
+check "config quality appears in the plan" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'quality 82'"
+check "a flag overrides the config value" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run -q 90 '$cfgd/a.png' 2>&1 | grep -q 'quality 90'"
+check "config jobs is accepted" bash -c \
+  "env EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/a.png' >/dev/null 2>&1"
+check "config --config global option works" bash -c \
+  "env -u EGOMAT_CONFIG '$EGOMAT' --config '$cfg' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'quality 82'"
+
+check "config keep-metadata appears in the plan" bash -c \
+  "printf 'format = webp\\nkeep-metadata = yes\\n' >'$cfgd/keep' && env EGOMAT_CONFIG='$cfgd/keep' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1 | grep -q 'keep metadata'"
+check "config output-dir receives the output" bash -c \
+  "printf 'format = webp\\noutput-dir = %s\\n' '$cfgd/cfgout' >'$cfgd/outdir' && env EGOMAT_CONFIG='$cfgd/outdir' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/cfgout/a.webp'"
+check "config output-dir ~ expands to the home directory" bash -c \
+  "printf 'format = webp\\noutput-dir = ~/egomat-cfg-test\\n' >'$cfgd/tilde' && plan=\$(env EGOMAT_CONFIG='$cfgd/tilde' '$EGOMAT' convert --dry-run '$cfgd/a.png' 2>&1) && [[ \$plan == *\"\$HOME/egomat-cfg-test/a.webp\"* ]]"
+
+# a.webp already exists from the format test above; a skip policy from the
+# file must leave it untouched.
+before_ino=$(stat -c %i -- "$cfgd/a.webp")
+printf 'format = webp\non-conflict = skip\n' >"$cfgd/skip"
+check "config on-conflict skip leaves the target alone" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/skip' '$EGOMAT' convert '$cfgd/a.png' 2>&1 | grep -q 'skipped (target exists'"
+check "config skip did not replace the output" bash -c \
+  "[ \"\$(stat -c %i -- '$cfgd/a.webp')\" = '$before_ino' ]"
+
+check "config level sets the optimization level" bash -c \
+  "printf 'level = aggressive\\n' >'$cfgd/level' && env EGOMAT_CONFIG='$cfgd/level' '$EGOMAT' optimize --dry-run '$cfgd/a.png' 2>&1 | grep -q 'level aggressive'"
+check "config optimize -l flag overrides the file" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/level' '$EGOMAT' optimize --dry-run -l light '$cfgd/a.png' 2>&1 | grep -q 'level light'"
+
+# A no-op optimizer stands in for the real ones so the replacement is
+# deterministic (--force replaces even a not-smaller candidate).
+cfgfake="$cfgd/fakebin"
+mkdir -p -- "$cfgfake"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$cfgfake/oxipng"
+chmod +x "$cfgfake/oxipng"
+printf 'backup = yes\n' >"$cfgd/backup"
+check "config backup keeps an original copy" bash -c \
+  "env PATH='$cfgfake':\"\$PATH\" EGOMAT_CONFIG='$cfgd/backup' '$EGOMAT' optimize -l light --force '$cfgd/a.png' >/dev/null 2>&1 && test -s '$cfgd/a.png.egomat-orig'"
+
+check "config progress=on draws the progress line" bash -c \
+  "printf 'progress = on\\n' >'$cfgd/progress' && cp '$TMP/photo.png' '$cfgd/b.png' && env -u EGOMAT_PROGRESS EGOMAT_CONFIG='$cfgd/progress' '$EGOMAT' convert -f webp -o '$cfgd/pout' '$cfgd/a.png' '$cfgd/b.png' >/dev/null 2>'$cfgd/err.txt' && grep -q $'\\033' '$cfgd/err.txt'"
+check "the environment beats the config progress setting" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/progress' EGOMAT_PROGRESS=off '$EGOMAT' convert -f webp -o '$cfgd/pout2' '$cfgd/a.png' '$cfgd/b.png' >/dev/null 2>'$cfgd/err2.txt' && ! grep -q $'\\033' '$cfgd/err2.txt'"
+
+# Invalid settings stop the run before any file is touched.
+cfgbad="$cfgd/bad"
+printf 'frobnicate = 1\n' >"$cfgbad"
+check "unknown config key exits 2 with file and line" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e1.txt'; [ \$? -eq 2 ] && grep -q 'configuration file $cfgbad, line 1' '$cfgd/e1.txt' && grep -q 'frobnicate' '$cfgd/e1.txt'"
+printf 'quality = abc\n' >"$cfgbad"
+check "invalid config quality exits 2 with the line number" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e2.txt'; [ \$? -eq 2 ] && grep -q 'line 1: quality must be a number' '$cfgd/e2.txt'"
+printf 'level = maximum force\n' >"$cfgbad"
+check "invalid config level exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' optimize '$cfgd/a.png' >/dev/null 2>'$cfgd/e3.txt'; [ \$? -eq 2 ] && grep -q 'line 1: level must be one of' '$cfgd/e3.txt'"
+printf 'backup = maybe\n' >"$cfgbad"
+check "invalid config boolean exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' optimize '$cfgd/a.png' >/dev/null 2>'$cfgd/e4.txt'; [ \$? -eq 2 ] && grep -q 'line 1: backup expects yes or no' '$cfgd/e4.txt'"
+printf 'progress = sometimes\n' >"$cfgbad"
+check "invalid config progress exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e5.txt'; [ \$? -eq 2 ] && grep -q 'line 1: progress must be one of' '$cfgd/e5.txt'"
+printf 'format = webp\nformat = jpg\n' >"$cfgbad"
+check "a config key set twice exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e6.txt'; [ \$? -eq 2 ] && grep -q 'line 2: \"format\" is set more than once' '$cfgd/e6.txt'"
+printf 'format = \$(touch $cfgd/pwned)\n' >"$cfgbad"
+check "config values are data, never shell code" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e7.txt'; [ \$? -eq 2 ] && ! test -e '$cfgd/pwned' && grep -q 'line 1' '$cfgd/e7.txt'"
+printf 'format webp\n' >"$cfgbad"
+check "a config line without = exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgbad' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e8.txt'; [ \$? -eq 2 ] && grep -q 'line 1: expected \"key = value\"' '$cfgd/e8.txt'"
+check "an explicitly named missing config file exits 2" bash -c \
+  "env EGOMAT_CONFIG='$cfgd/nope' '$EGOMAT' convert '$cfgd/a.png' >/dev/null 2>'$cfgd/e9.txt'; [ \$? -eq 2 ] && grep -q 'configuration file not found' '$cfgd/e9.txt'"
+check "help documents the configuration file" bash -c \
+  "'$EGOMAT' help | grep -q 'Configuration:' && '$EGOMAT' help convert | grep -q 'configuration file'"
+check "bash completion suggests --config" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat --con); COMP_CWORD=1
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--config* ]]"
+
+# --- named presets and precedence -------------------------------------------
+# A preset is a "key = value" file in $XDG_CONFIG_HOME/egomat/presets/NAME,
+# read on top of the configuration file and below the command-line flags
+# (flags > preset > user defaults > built-in defaults). Nothing is applied
+# without --preset, and a missing or invalid preset stops the run before
+# any file is touched.
+pdir="$cfgd/xdg/egomat/presets"
+mkdir -p -- "$pdir"
+printf 'quality = 60\n' >"$pdir/alt"
+printf 'format = png\nquality = 55\n' >"$pdir/png55"
+printf 'level = aggressive\n' >"$pdir/agg"
+cp -- "$TMP/photo.png" "$cfgd/c.png"
+
+check "the preset overrides the configuration file" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+check "a flag overrides the preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset alt -q 90 '$cfgd/c.png' 2>&1 | grep -q 'quality 90'"
+check "the preset overrides the configured format" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset png55 '$cfgd/c.png' 2>&1 | grep -q 'format png'"
+check "nothing is applied without --preset" bash -c "
+  plan=\$(env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run '$cfgd/c.png' 2>&1)
+  [[ \$plan == *'quality 82'* && \$plan != *'quality 60'* ]]"
+check "the --preset=NAME form works" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --dry-run --preset=alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+check "a real conversion uses the preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset alt '$cfgd/c.png' >/dev/null 2>&1 && test -s '$cfgd/c.webp'"
+check "optimize takes --preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' optimize --dry-run --preset agg '$cfgd/c.png' 2>&1 | grep -q 'level aggressive'"
+check "resize takes --preset" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' resize 64 --dry-run --preset alt '$cfgd/c.png' 2>&1 | grep -q 'quality 60'"
+
+check "a missing preset exits 2 before any file is touched" bash -c \
+  "cp '$TMP/photo.png' '$cfgd/d.png' && env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset nope '$cfgd/d.png' >/dev/null 2>'$cfgd/p1.txt'; [ \$? -eq 2 ] && grep -q 'preset not found: nope' '$cfgd/p1.txt' && ! test -e '$cfgd/d.webp'"
+check "an invalid preset name exits 2" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset '../evil' '$cfgd/c.png' >/dev/null 2>'$cfgd/p2.txt'; [ \$? -eq 2 ] && grep -q 'invalid preset name' '$cfgd/p2.txt'"
+printf 'quality = abc\n' >"$pdir/broken"
+check "a broken preset names the file and the line" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset broken '$cfgd/c.png' >/dev/null 2>'$cfgd/p3.txt'; [ \$? -eq 2 ] && grep -q 'preset file $pdir/broken, line 1' '$cfgd/p3.txt'"
+check "--preset without a value exits 2" bash -c \
+  "env XDG_CONFIG_HOME='$cfgd/xdg' EGOMAT_CONFIG='$cfg' '$EGOMAT' convert --preset >/dev/null 2>'$cfgd/p4.txt'; [ \$? -eq 2 ] && grep -q 'option --preset needs a value' '$cfgd/p4.txt'"
+check "help documents --preset and its precedence" bash -c \
+  "'$EGOMAT' help convert | grep -q -- '--preset' && '$EGOMAT' help | grep -q 'override the selected preset'"
+check "bash completion suggests --preset" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --pre); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--preset* ]]"
+check "bash completion completes preset names" bash -c "
+  export XDG_CONFIG_HOME='$cfgd/xdg'
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat convert --preset al); COMP_CWORD=3
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *alt* ]]"
+
 # --- final batch summary -----------------------------------------------------
 # The closing summary lists every written output path and the
 # converted/optimized/already optimal/not smaller/skipped/failed counts
@@ -1189,6 +1353,43 @@ check "info reports the orientation the file states" bash -c \
 check "info omits orientation the file does not state" bash -c \
   "! '$EGOMAT' info '$TMP/photo.png' | grep -q 'orientation'"
 
+# --- info metadata presence --------------------------------------------------
+check "info reports no metadata for a plain image" bash -c \
+  "'$EGOMAT' info '$TMP/photo.png' | grep -q 'metadata .*: exif: no, icc: no, location: no'"
+# A hand-written EXIF block with a GPS IFD and a distinctive Make value: no
+# EXIF-capable writer is needed, and the value must never reach the output.
+{
+  printf '\377\330'
+  printf '\377\341\000\113'
+  printf 'Exif\000\000'
+  printf 'II\052\000\010\000\000\000'
+  printf '\002\000'
+  printf '\017\001\002\000\013\000\000\000\046\000\000\000'
+  printf '\045\210\004\000\001\000\000\000\061\000\000\000'
+  printf '\000\000\000\000'
+  printf 'SECRETMAKE\000'
+  printf '\001\000'
+  printf '\001\000\002\000\002\000\000\000\116\000\000\000'
+  printf '\000\000\000\000'
+  tail -c +3 "$TMP/photo.jpg"
+} >"$TMP/info-meta.jpg"
+check "info reports EXIF and location presence" bash -c \
+  "'$EGOMAT' info '$TMP/info-meta.jpg' | grep -q 'metadata .*: exif: yes, icc: .*, location: yes'"
+check "info never prints EXIF tag values" bash -c \
+  "! '$EGOMAT' info '$TMP/info-meta.jpg' 2>&1 | grep -q 'SECRETMAKE'"
+icc_profile=""
+for candidate in /usr/share/color/icc/colord/sRGB.icc \
+  /usr/share/color/icc/sRGB.icc /usr/share/color/icc/ghostscript/srgb.icc; do
+  if [ -f "$candidate" ]; then icc_profile=$candidate; break; fi
+done
+if [ -n "$icc_profile" ]; then
+  "$IM" -size 4x4 xc:red -profile "$icc_profile" "$TMP/info-icc.png" 2>/dev/null
+  check "info reports an embedded ICC profile" bash -c \
+    "'$EGOMAT' info '$TMP/info-icc.png' | grep -q 'metadata .*: exif: no, icc: yes, location: no'"
+else
+  echo "  skip ICC fixture (no sRGB ICC profile installed)"
+fi
+
 # --- info directories and totals --------------------------------------------
 check "info accepts --recursive" bash -c \
   "'$EGOMAT' info --recursive '$tree' | grep -q 'a.png'"
@@ -1205,6 +1406,49 @@ check "info directory without --recursive is refused" bash -c \
 check "info refusal suggests --recursive" bash -c \
   "'$EGOMAT' info '$tree' 2>&1 | grep -q 'use --recursive'"
 
+# --- info multi-file table ---------------------------------------------------
+# More than one input is listed as one compact table; a single input keeps
+# the detailed block. The table on stdout is only data: errors, including
+# dimensions no reader reports, go to stderr.
+check "multi-file info prints a table header" bash -c \
+  '"$1" info "$2" "$3" | grep -q "^file  *format  *pixels  *size"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "multi-file info prints one row per file" bash -c \
+  '[ "$("$1" info "$2" "$3" | grep -c "640x480")" -eq 2 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "single-file info prints a block, not a table" bash -c \
+  '! "$1" info "$2" | grep -q "^file "' _ "$EGOMAT" "$TMP/photo.png"
+check "multi-file table totals the bytes" bash -c \
+  'sum=$(( $(stat -c %s -- "$2") + $(stat -c %s -- "$3") )) &&
+   "$1" info "$2" "$3" | grep -q "^2 file(s), $sum ("' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "quiet multi-file table keeps the rows and drops the total" bash -c \
+  'out=$("$1" info --quiet "$2" "$3") &&
+   printf "%s\n" "$out" | grep -q "640x480" &&
+   ! printf "%s\n" "$out" | grep -q "total"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "multi-file table keeps errors off the table" bash -c \
+  '"$1" info "$2" "$3" >"$4/info-table.txt" 2>"$4/info-table.err"; [ $? -eq 3 ] &&
+   grep -q "640x480" "$4/info-table.txt" &&
+   ! grep -q "egomat:" "$4/info-table.txt" &&
+   grep -q "no-such.png" "$4/info-table.err"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP"
+# A file with a valid signature but no decodable body: the row shows "-" for
+# its dimensions and the reason is a stderr warning, never a table cell.
+{ head -c 8 "$TMP/photo.png"; printf 'not really a png body'; } >"$TMP/info-broken.png"
+check "multi-file table marks missing dimensions with -" bash -c \
+  '"$1" info "$2" "$3" >"$4" 2>"$5" &&
+   grep -q "info-broken.png  *png  *-" "$4" &&
+   grep -q "cannot read dimensions" "$5" &&
+   ! grep -q "cannot read" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/info-broken.png" \
+    "$TMP/info-broken.txt" "$TMP/info-broken.err"
+# A newline in a name must not split a row: the tree holds five images, so
+# the table is a header, five rows, and the total line.
+check "multi-file table keeps a newline name on one row" bash -c \
+  '[ "$("$1" info --recursive "$2" | wc -l)" -eq 7 ]' \
+  _ "$EGOMAT" "$tree"
+
 # The documented exit contract applies to info too: it reads inputs, so a
 # batch where nothing could be read is a failure and a partial batch is 3.
 check "info exits 1 when every input is missing" bash -c \
@@ -1219,6 +1463,117 @@ if [ "$(id -u)" -ne 0 ]; then
     'cp -- "$1" "$2" && chmod 000 "$2" &&
      { "$3" info "$2" >/dev/null 2>&1; rc=$?; } && chmod 644 "$2" && [ "$rc" -eq 1 ]' \
     _ "$TMP/photo.png" "$TMP/unreadable.png" "$EGOMAT"
+fi
+
+# --- info JSON -------------------------------------------------------------
+# --json prints one JSON document for scripts: a schema version, one stable
+# object per input in input order, and the summary counts. Messages stay on
+# stderr, so standard output is only data.
+check "info --json names the schema version" bash -c \
+  '"$1" info --json "$2" | grep -q "\"schema\": \"egomat.info/1\""' \
+  _ "$EGOMAT" "$TMP/photo.png"
+check "info --json prints one object per input" bash -c \
+  '[ "$("$1" info --json "$2" "$3" | grep -c "\"path\":")" -eq 2 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+check "info --json reports the properties" bash -c \
+  '"$1" info --json "$2" >"$3" &&
+   grep -q "\"format\": \"png\"" "$3" &&
+   grep -q "\"width\": 640" "$3" &&
+   grep -q "\"height\": 480" "$3" &&
+   grep -q "\"megapixels\": 0.31" "$3" &&
+   grep -q "\"aspect\": \"4:3\"" "$3"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/info-one.json"
+check "info --json leaves unknown properties as null" bash -c \
+  '"$1" info --json "$2" | grep -q "\"orientation\": null"' \
+  _ "$EGOMAT" "$TMP/photo.png"
+# A file with a valid signature but no decodable body: the dimensions are
+# null in the object and the reason is a stderr warning, never lost.
+check "info --json marks unreadable dimensions as null" bash -c \
+  '"$1" info --json "$2" >"$3" 2>"$4" &&
+   grep -q "\"width\": null" "$3" &&
+   grep -q "cannot read dimensions" "$4"' \
+  _ "$EGOMAT" "$TMP/info-broken.png" "$TMP/info-broken.json" \
+    "$TMP/info-broken-json.err"
+# Every input gets exactly one object, including one that cannot be read,
+# so a script can match each input to its result.
+check "info --json gives every input an object, even a failure" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   [ "$(grep -c "\"path\":" "$4")" -eq 2 ] &&
+   grep -q "\"readable\": false" "$4" &&
+   grep -q "\"error\": \"not a readable image\"" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$ident/junk.jpg" "$TMP/info-mixed.json"
+check "info --json reports a missing input as not a readable file" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   grep -q "\"error\": \"not a readable file\"" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP/info-missing.json"
+check "info --json counts inputs and failures" bash -c \
+  '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+   grep -q "\"inputs\": 2" "$4" &&
+   grep -q "\"readable\": 1" "$4" &&
+   grep -q "\"failed\": 1" "$4"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" "$TMP/info-counts.json"
+check "info --json totals the bytes" bash -c \
+  'sum=$(( $(stat -c %s -- "$2") + $(stat -c %s -- "$3") )) &&
+   [ "$("$1" info --json "$2" "$3" | grep -c "\"bytes\": $sum")" -eq 1 ]' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/photo.jpg"
+# The document is the only thing on stdout: a name that disagrees with its
+# contents warns on stderr and leaves stdout clean data.
+check "info --json keeps messages off standard output" bash -c \
+  '"$1" info --json "$2" >"$3" 2>"$4" &&
+   grep -q "\"schema\"" "$3" &&
+   ! grep -q "egomat:" "$3" &&
+   grep -q "contents are png" "$4"' \
+  _ "$EGOMAT" "$ident/mis.jpg" "$TMP/info-clean.json" "$TMP/info-clean.err"
+# A name with a newline, a quote, and a backslash must appear as JSON
+# escapes: the document shows the exact name, and no control character or
+# half-escape reaches whoever reads it.
+weird="$TMP/$(printf 'a\nb')\"q\"\\c.png"
+cp -- "$TMP/photo.png" "$weird"
+check "info --json escapes hostile file names" bash -c \
+  '"$1" info --json "$2" | grep -F -q -- "$3"' \
+  _ "$EGOMAT" "$weird" 'a\nb\"q\"\\c.png'
+mkdir -p -- "$TMP/badnames"
+check "info --json escapes a name that is not valid UTF-8" bash -c \
+  'cp -- "$2" "$3/$(printf "bad\233name.png")" &&
+   "$1" info --json "$3" --recursive | grep -F -q -- "bad\\u009bname.png"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/badnames"
+check "info --json keeps a UTF-8 name intact" bash -c \
+  'cp -- "$2" "$3/çay ☕.png" &&
+   "$1" info --json "$3" --recursive | grep -F -q -- "çay ☕.png"' \
+  _ "$EGOMAT" "$TMP/photo.png" "$TMP/badnames"
+check "help info documents --json" bash -c \
+  "'$EGOMAT' help info | grep -q -- '--json'"
+check "bash completion suggests --json" bash -c "
+  source '$ROOT/share/completions/egomat.bash'
+  COMP_WORDS=(egomat info --js); COMP_CWORD=2
+  _egomat_complete
+  [[ \" \${COMPREPLY[*]} \" == *--json* ]]"
+# The document parses as JSON and every object carries exactly the
+# documented keys: the shape scripts rely on. python3 is optional here.
+if command -v python3 >/dev/null 2>&1; then
+  cat >"$TMP/jsoncheck.py" <<'EOF'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["schema"] == "egomat.info/1", doc
+assert len(doc["files"]) == int(sys.argv[2]), doc
+keys = ["path", "readable", "error", "format", "bytes", "width", "height",
+        "megapixels", "aspect", "color_space", "bit_depth", "alpha",
+        "orientation", "frames", "duration", "metadata", "reader"]
+for obj in doc["files"]:
+    assert sorted(obj) == sorted(keys), obj
+    assert sorted(obj["metadata"]) == ["exif", "icc", "location"], obj
+summary = doc["summary"]
+assert summary["inputs"] == len(doc["files"]), summary
+assert summary["readable"] + summary["failed"] == summary["inputs"], summary
+assert summary["bytes"] == sum(o["bytes"] or 0 for o in doc["files"]), summary
+EOF
+  check "info --json is a valid document with one object per input" bash -c \
+    '"$1" info --json "$2" "$3" >"$4" 2>/dev/null; [ $? -eq 3 ] &&
+     python3 "$5" "$4" 2' \
+    _ "$EGOMAT" "$TMP/photo.png" "$TMP/no-such.png" \
+      "$TMP/info-parse.json" "$TMP/jsoncheck.py"
+else
+  echo " skip JSON parse check (python3 not installed)"
 fi
 
 # --- menu entry points -----------------------------------------------------
@@ -1310,6 +1665,44 @@ check "output directory containing % converts cleanly" bash -c \
 check "output directory containing % optimizes cleanly" bash -c \
   "'$EGOMAT' optimize -l light --force -o '$hard/100%opt' '$TMP/photo.png' >/dev/null 2>&1 &&
    test -s '$hard/100%opt/photo.png'"
+
+# A relative invocation resolves the program's own location with cd. A CDPATH
+# entry that happens to hold the invoked directory name must not be able to
+# point that cd at another tree's libraries or payload.
+CDTREE="$TMP/cdpath"
+mkdir -p -- "$CDTREE/evil/bin" "$CDTREE/evil/lib" "$CDTREE/evil/repo"
+printf 'EGOMAT_VERSION="9.9.9"\nEGOMAT_NAME="egomat"\n' \
+  >"$CDTREE/evil/lib/egomat-common.sh"
+printf 'egomat_detect_ui() { :; }\nargs_have_help_flag() { return 1; }\n' \
+  >>"$CDTREE/evil/lib/egomat-common.sh"
+for _l in tools ui convert optimize menu; do
+  : >"$CDTREE/evil/lib/egomat-$_l.sh"
+done
+unset _l
+
+EGOMAT_VERSION_REAL=$(sed -n 's/^EGOMAT_VERSION="\([^"]*\)".*/\1/p' \
+  "$ROOT/lib/egomat-common.sh" | head -n 1)
+check "a hostile CDPATH cannot redirect the launcher library search" bash -c \
+  "[ \"\$(cd '$ROOT' && CDPATH='$CDTREE/evil' bash bin/egomat version 2>/dev/null)\" = 'egomat $EGOMAT_VERSION_REAL' ]"
+
+# The installer copies its payload from the tree it resolved above, so a
+# redirected cd would install another tree's files. Invoking it through a
+# relative path with a hostile CDPATH must still install this checkout.
+ln -sfn -- "$ROOT" "$CDTREE/repo"
+check "a hostile CDPATH cannot redirect the installer source tree" bash -c \
+  "cd '$CDTREE' &&
+   CDPATH='$CDTREE/evil' bash repo/install.sh --prefix '$CDTREE/pfx' \
+     --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   '$CDTREE/pfx/bin/egomat' version >/dev/null"
+
+# A relative path whose first element starts with "-" is a path, not an
+# option to dirname or cd: the installer must still find this checkout.
+ln -sfn -- "$ROOT" "$CDTREE/-x"
+check "a relative install path starting with - resolves" bash -c \
+  "cd '$CDTREE' &&
+   bash -- -x/install.sh --prefix '$CDTREE/dashpfx' \
+     --no-kde --no-freedesktop --no-app --no-completions >/dev/null 2>&1 &&
+   '$CDTREE/dashpfx/bin/egomat' version >/dev/null"
 
 check "info leaves no temp files on bracketed or weird names" bash -c \
   "'$EGOMAT' info '$tree/sub/with space [x].png' '$untrusted/payload.phps' >/dev/null &&

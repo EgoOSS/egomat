@@ -6,6 +6,12 @@
 
 set -o pipefail
 
+# The launcher's own location is resolved with cd below, through a possibly
+# relative invocation ("bin/egomat"). Clear CDPATH first: a CDPATH entry that
+# happens to hold a bin/ directory would otherwise send that cd to another
+# tree and load its libraries as this program.
+unset CDPATH
+
 # ImageMagick otherwise inherits very generous system limits (often many GiB
 # of memory and unlimited disk/time). Keep untrusted image decoding bounded;
 # callers can raise or lower each value through the standard ImageMagick env.
@@ -90,6 +96,24 @@ while [ $# -gt 0 ]; do
           exit 2
           ;;
       esac
+      shift ;;
+    --config)
+      if [ $# -ge 2 ] && [ -n "$2" ]; then
+        EGOMAT_CONFIG=$2
+        export EGOMAT_CONFIG
+        shift 2
+      else
+        log_error "option --config needs a value"
+        exit 2
+      fi ;;
+    --config=*)
+      EGOMAT_CONFIG=${1#*=}
+      if [ -n "$EGOMAT_CONFIG" ]; then
+        export EGOMAT_CONFIG
+      else
+        log_error "option --config needs a value"
+        exit 2
+      fi
       shift ;;
     *)         break ;;
   esac

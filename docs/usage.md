@@ -216,6 +216,86 @@ or pipe, when `--quiet` is in effect, and for single-file runs;
 from the environment, and `EGOMAT_PROGRESS=on` forces the display on even
 when standard error is not a terminal (handy with `tee`).
 
+## Configuration
+
+`convert`, `optimize`, and `resize` read their everyday defaults from a
+configuration file, so a favourite combination stops being retyped. The file
+is `~/.config/egomat/config` (or `$XDG_CONFIG_HOME/egomat/config`), one
+`key = value` per line, with blank lines and whole-line `#` comments
+ignored (a `#` inside a value stays part of the value):
+
+```ini
+# Egomat configuration
+format = webp
+quality = 82
+level = balanced
+output-dir = ~/web
+on-conflict = rename
+backup = no
+keep-metadata = no
+jobs = 1
+progress = auto
+```
+
+| Key | Sets the default of | Values |
+| --- | --- | --- |
+| `format` | `convert -f` | a target format: `png`, `jpg`, `webp`, `avif`, `gif`, `bmp`, `tiff`, `ico`, `pdf` |
+| `quality` | `-q` on `convert` and `resize` | a number from 1 to 100 |
+| `level` | `optimize -l` | `light`, `balanced`, or `aggressive` (aliases accepted) |
+| `output-dir` | `-o` on all three commands | a directory; a leading `~` is expanded to the home directory |
+| `on-conflict` | `--on-conflict` | `rename`, `skip`, `overwrite`, or `ask` |
+| `backup` | `optimize --backup` | `yes` or `no` (`true`/`false`, `on`/`off`, `1`/`0` also accepted) |
+| `keep-metadata` | `convert --keep-metadata` | `yes` or `no` |
+| `jobs` | parallel batches | a number from 1 to 64; accepted and validated, but parallel batches are not built yet |
+| `progress` | `--no-progress` and `EGOMAT_PROGRESS` | `auto`, `on`, or `off` |
+
+Precedence is fixed and predictable: an option given on the command line
+wins over the selected preset, which wins over the file, which wins over
+the built-in defaults. The environment keeps the precedence it already
+had: an exported `EGOMAT_PROGRESS` beats the `progress` setting of either
+file.
+
+Values are read as data, never evaluated: nothing in a value is expanded or
+sourced, so a value cannot execute shell code. An unknown key or an invalid
+value stops the command before any file is touched (exit 2), and the message
+names the file and the line number:
+
+```text
+egomat: error: configuration file /home/user/.config/egomat/config, line 3: quality must be a number between 1 and 100
+```
+
+A missing file at the default location is not an error — without one,
+everything behaves as before. Use `--config FILE` (before the command, as a
+global option) or the `EGOMAT_CONFIG` environment variable to read a
+different file; a file named that way must exist and be readable.
+
+### Presets
+
+The same `key = value` format holds named presets: one file per preset in
+`~/.config/egomat/presets/NAME` (or `$XDG_CONFIG_HOME/egomat/presets/NAME`),
+taking the same keys as the configuration file. `convert`, `optimize`, and
+`resize` apply one with `--preset NAME`. A preset sits between the
+configuration file and the command line: a key it sets replaces the file's
+value, a key it does not mention keeps the file's value (or the built-in
+default), and every explicit flag still wins over the preset.
+
+```console
+$ cat ~/.config/egomat/presets/web
+format = webp
+quality = 82
+$ egomat convert --preset web --dry-run -- photo.jpg
+would convert: photo.jpg -> photo.webp (format webp, quality 82; ...)
+```
+
+A preset name is a plain file name — letters, digits, `.`, `_`, `-` — so it
+can never reach outside the presets directory. A name that is not a plain
+file name, a name with no preset file, or a preset with an invalid line
+stops the command before any file is touched (exit 2), and the message
+names the file and the line number. Preset files are read as data exactly
+like the configuration file: nothing in them is evaluated, so a value
+cannot execute anything. `--dry-run` shows what a preset does without
+writing anything.
+
 ## Exit codes
 
 Egomat's exit codes are stable; scripts may rely on them. The same list is
@@ -278,13 +358,122 @@ photo.jpg
   alpha       : no
   orientation : RightTop
   frames      : 1
+  metadata    : exif: yes, icc: no, location: no
   size        : 13887 (13.6 KiB)
 ```
 
 Animated and timed images add a `duration` line next to their `frames`
 count, and `orientation` is shown only when the file states one (for
-example an EXIF rotation on a phone photo). Readers differ in what they
+example an EXIF rotation on a phone photo). When ImageMagick is the reader,
+a `metadata` line reports whether EXIF data, an embedded ICC profile, and
+EXIF location (GPS) data are present. It reports presence only: tag values
+are never printed, so camera details, coordinates, and other private
+fields cannot leak into the listing or logs. Readers differ in what they
 can see, so a property no reader exposes is left out instead of guessed
-at; `--verbose` names the reader that reported each block. With more than
-one file, a `N file(s), SIZE total` line goes to standard error so the
-listing on standard output stays plain. `info` never modifies a file.
+at; `--verbose` names the reader that reported each block. `info` never
+modifies a file.
+
+With more than one file the blocks become a compact table instead: one
+row per readable file with its name, format, dimensions, and size, and
+a total line with the total bytes:
+
+```text
+file         format  pixels     size
+holiday.jpg  jpg     640x480    13887 (13.6 KiB)
+scan.png     png     2480x3508  481231 (470.0 KiB)
+2 file(s), 495118 (483.5 KiB) total
+```
+
+A value the readers do not report shows as `-`, and the table on
+standard output is only data: a file that cannot be read gets no row,
+and every error, including dimensions no reader reports, goes to
+standard error. `--quiet` omits the total line.
+
+### JSON output
+
+`egomat info --json` prints one JSON document instead of the block or table,
+for scripts and other tools (the companion window reads the same document).
+The document is the only thing on standard output: every message, warning,
+and error goes to standard error, so
+`egomat info --json --recursive photos/ >report.json` always leaves a clean
+file. The exit codes are the same as for the text listing: 1 when no input
+could be read, 3 when only some could.
+
+```json
+{
+  "schema": "egomat.info/1",
+  "egomat_version": "1.0.0",
+  "files": [
+    {
+      "path": "photo.jpg",
+      "readable": true,
+      "error": null,
+      "format": "jpg",
+      "bytes": 13887,
+      "width": 640,
+      "height": 480,
+      "megapixels": 0.31,
+      "aspect": "4:3",
+      "color_space": "sRGB",
+      "bit_depth": 8,
+      "alpha": "no",
+      "orientation": "RightTop",
+      "frames": 1,
+      "duration": null,
+      "metadata": {"exif": "yes", "icc": "no", "location": "no"},
+      "reader": "ImageMagick"
+    }
+  ],
+  "summary": {
+    "inputs": 1,
+    "readable": 1,
+    "failed": 0,
+    "skipped_inputs": 0,
+    "bytes": 13887
+  }
+}
+```
+
+There is one object per input, in input order. Unlike the text listing, an
+input that cannot be read still gets its object (`"readable": false` with an
+`"error"`), so every input can be matched to its result. A file skipped as a
+non-image by `--recursive` is not an input at all and is only counted in
+`summary.skipped_inputs`, whose other numbers are the object count, the
+readable and failed counts, and the total bytes of the readable inputs.
+
+Every object always carries the same keys, and a property no reader reports
+is `null` — never guessed at, and never missing:
+
+| Key | Type | Meaning |
+| --- | ---- | ------- |
+| `path` | string | The input exactly as given on the command line or in the file list. |
+| `readable` | `true`/`false` | Whether this machine could read the input as an image. |
+| `error` | string or null | Why the input failed: `not a readable file` or `not a readable image`. |
+| `format` | string or null | The format read from the contents, never from the name. |
+| `bytes` | number or null | Size of the input in bytes. |
+| `width`, `height` | number or null | Pixel dimensions. |
+| `megapixels` | number or null | Width x height in megapixels, rounded to two decimals. |
+| `aspect` | string or null | The reduced ratio, for example `4:3`. |
+| `color_space` | string or null | Color space, named by the reader. |
+| `bit_depth` | number or null | Bits per channel. |
+| `alpha` | `yes`/`no`/null | Whether an alpha channel is present. |
+| `orientation` | string or null | The orientation the file states, only when it states one. |
+| `frames` | number or null | Frame count. |
+| `duration` | number or null | Duration in seconds, for animated or timed images. |
+| `metadata` | object | Presence only: `exif`, `icc`, and `location`, each `yes`/`no`/null. No tag value is ever read into the document. |
+| `reader` | `ImageMagick`/`ffprobe`/null | Which reader reported the properties. |
+
+Names are JSON-escaped rather than stripped: the document shows the exact
+input text, and whatever a name holds — a newline, a quote, a control
+character, a byte that is not valid UTF-8 — the document stays valid UTF-8
+JSON with no escape sequence left in it.
+
+The schema version is `egomat.info/1`. Within version 1 the keys, their
+types, and their units do not change; a change to any of them publishes a
+new version, so a reader of version 1 never sees an unexpected key. `--quiet`
+changes nothing in the document.
+
+```sh
+egomat info --json --recursive photos/ |
+  jq -r '.files[] | select(.readable) | "\(.path) \(.width)x\(.height)"'
+```

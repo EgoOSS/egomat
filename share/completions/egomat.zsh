@@ -10,8 +10,8 @@
 #   autoload -Uz compinit && compinit
 
 _egomat() {
-  local cmd cmd_i word want i
-  local -a commands formats levels pos opts
+  local cmd cmd_i word want i p
+  local -a commands formats levels pos opts preset_names
 
   commands=(
     'convert:convert images to a different format'
@@ -50,7 +50,14 @@ _egomat() {
     -l|--level)  _values 'level' $levels; return ;;
     --on-conflict) _values 'conflict policy' $conflicts; return ;;
     -o|--outdir|--output-dir|--prefix) _files -/; return ;;
-    --files-from|--files-from0) _files; return ;;
+    --files-from|--files-from0|--config) _files; return ;;
+    --preset)
+      # One file per preset in the presets directory.
+      for p in "${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets"/*(N.); do
+        preset_names+=("${p:t}")
+      done
+      _values 'preset' $preset_names
+      return ;;
     -q|--quality|-r|--resize|--size|-s|--suffix) return ;;
   esac
 
@@ -65,7 +72,7 @@ _egomat() {
     case $word in
       --) end_opts=1 ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to|--preset)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -74,24 +81,24 @@ _egomat() {
 
   if (( ! end_opts )) && [[ ${words[CURRENT]} == -* ]]; then
     case $cmd in
-      "")      opts=(-h --help --quiet --verbose --no-ui --ui) ;;
+      "")      opts=(-h --help --quiet --verbose --no-ui --ui --config) ;;
       convert)
         opts=(-f --format -q --quality -r --resize --size -o --outdir
               --output-dir -s --suffix --on-conflict --overwrite
-              --keep-metadata --delete-source --recursive
+              --keep-metadata --delete-source --preset --recursive
               --files-from --files-from0 --dry-run --fail-fast --no-progress
               --quiet --verbose -h --help) ;;
       optimize)
         opts=(-l --level -o --outdir --output-dir -s --suffix --on-conflict
-              --backup --force --recursive
+              --backup --force --preset --recursive
               --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose
               -h --help) ;;
       resize)
         opts=(-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite
-              --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress
+              --preset --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress
               --quiet --verbose -h --help) ;;
       info)
-        opts=(--recursive --files-from --files-from0 --quiet --verbose
+        opts=(--recursive --files-from --files-from0 --json --quiet --verbose
               -h --help) ;;
       formats)
         opts=(--from --to -h --help) ;;

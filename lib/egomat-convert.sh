@@ -940,13 +940,18 @@ cmd_convert() {
     usage_convert
     return 0
   fi
-  OPT_FORMAT=""
-  OPT_QUALITY=""
+  # Defaults are layered: built-in < configuration file < selected preset,
+  # and every explicit flag below overwrites the value it controls. The
+  # preset is scanned first because --preset is itself one of those flags.
+  args_preset_scan "$@"
+  egomat_load_config
+  OPT_FORMAT=$CFG_FORMAT
+  OPT_QUALITY=$CFG_QUALITY
   OPT_RESIZE=""
-  OPT_OUTDIR=""
+  OPT_OUTDIR=$CFG_OUTDIR
   OPT_SUFFIX=""
-  OPT_CONFLICT=rename
-  OPT_KEEP_METADATA=0
+  OPT_CONFLICT=${CFG_CONFLICT:-rename}
+  OPT_KEEP_METADATA=${CFG_KEEP_METADATA:-0}
   OPT_DELETE_SOURCE=0
   OPT_RECURSIVE=0
   OPT_KIND=convert
@@ -960,6 +965,12 @@ cmd_convert() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list convert "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       -f|--format)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         OPT_FORMAT=$(norm_format "$2"); shift 2 ;;
@@ -1016,7 +1027,8 @@ cmd_convert() {
     esac
   done
 
-  [ -n "$OPT_FORMAT" ] || die_usage "convert: --format is required (one of: $EGOMAT_TARGETS)"
+  [ -n "$OPT_FORMAT" ] ||
+    die_usage "convert: --format is required (one of: $EGOMAT_TARGETS); give -f or set format in the configuration file"
   format_supported "$OPT_FORMAT" ||
     die_usage "convert: unsupported format '$OPT_FORMAT' (supported: $EGOMAT_TARGETS)"
   if [ "$OPT_CONFLICT" = ask ] && ! conflict_ask_available; then
@@ -1095,8 +1107,12 @@ cmd_resize() {
     usage_resize
     return 0
   fi
-  # --dry-run, --recursive, --quiet/--verbose, and --files-from/--files-from0
-  # are also accepted before the geometry.
+  # --dry-run, --recursive, --quiet/--verbose, --preset, and
+  # --files-from/--files-from0 are also accepted before the geometry.
+  # Defaults are layered: built-in < configuration file < selected preset,
+  # and every explicit flag overwrites the value it controls.
+  args_preset_scan "$@"
+  egomat_load_config
   OPT_RECURSIVE=0
   local -a files=()
   while :; do
@@ -1113,6 +1129,12 @@ cmd_resize() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       *) break ;;
     esac
   done
@@ -1123,7 +1145,9 @@ cmd_resize() {
   # Do not strip "--" before the option loop: once "--" is seen, all
   # remaining arguments (including leading-dash file names) are inputs.
 
-  local outdir="" suffix="-resized" conflict=rename quality=""
+  # Configuration-file and preset defaults; explicit flags below overwrite
+  # them (flags > preset > configuration file > built-in defaults).
+  local outdir=$CFG_OUTDIR suffix="-resized" conflict=${CFG_CONFLICT:-rename} quality=$CFG_QUALITY
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
@@ -1132,6 +1156,12 @@ cmd_resize() {
       --files-from=*|--files-from0=*)
         [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
         take_file_list resize "${1%%=*}" "${1#*=}"; shift ;;
+      --preset)
+        [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
+        shift 2 ;;
+      --preset=*)
+        [ -n "${1#*=}" ] || die_usage "option ${1%%=*} needs a value"
+        shift ;;
       -o|--outdir|--output-dir)
         [ $# -ge 2 ] && [ -n "$2" ] || die_usage "option $1 needs a value"
         outdir=$2; shift 2 ;;
@@ -1262,13 +1292,107 @@ cmd_resize() {
 # ---------------------------------------------------------------------------
 # Info
 # ---------------------------------------------------------------------------
+
+# Build the JSON object for one input of "info --json" and assign it to $1.
+# $2 is the input path exactly as given, $3 "true" or "false" for readable,
+# $4 the error text (empty when readable), $5 the format read from the
+# contents, and $6 the size in bytes. The image properties come from the
+# EGOMAT_IMG_* globals egomat_img_props fills in; a property no reader
+# reports is null, so every object carries the same keys (the schema is
+# documented in "egomat help info" and docs/usage.md).
+info_json_record_to() {
+  local _var=$1 _path=$2 _readable=$3 _error=$4 _fmt=$5 _bytes=$6
+  local _o _l _q _v _w _h _mp _asp _dur
+  json_quote_to _q "$_path"
+  json_opt_to _v "$_error"
+  printf -v _o '    {\n      "path": %s,\n      "readable": %s,\n      "error": %s,\n' \
+    "$_q" "$_readable" "$_v"
+  json_opt_to _v "$_fmt"
+  json_num_to _w "$_bytes"
+  printf -v _l '      "format": %s,\n      "bytes": %s,\n' "$_v" "$_w"
+  _o+=$_l
+  # Everything derived from the dimensions is reported only when both are
+  # known, exactly as the text block leaves it out.
+  _mp=null
+  _asp=null
+  if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+    _mp=$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")
+    json_quote_to _asp "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+  fi
+  json_num_to _w "$EGOMAT_IMG_W"
+  json_num_to _h "$EGOMAT_IMG_H"
+  json_num_to _v "$EGOMAT_IMG_DEPTH"
+  printf -v _l \
+    '      "width": %s,\n      "height": %s,\n      "megapixels": %s,\n      "aspect": %s,\n      "bit_depth": %s,\n' \
+    "$_w" "$_h" "$_mp" "$_asp" "$_v"
+  _o+=$_l
+  json_opt_to _v "$EGOMAT_IMG_COLOR"
+  json_opt_to _w "$EGOMAT_IMG_ALPHA"
+  json_opt_to _h "$EGOMAT_IMG_ORIENT"
+  printf -v _l \
+    '      "color_space": %s,\n      "alpha": %s,\n      "orientation": %s,\n' \
+    "$_v" "$_w" "$_h"
+  _o+=$_l
+  json_num_to _v "$EGOMAT_IMG_FRAMES"
+  _dur=null
+  if [ -n "$EGOMAT_IMG_DURATION_CS" ]; then
+    printf -v _dur '%d.%02d' \
+      "$((EGOMAT_IMG_DURATION_CS / 100))" "$((EGOMAT_IMG_DURATION_CS % 100))"
+  fi
+  printf -v _l '      "frames": %s,\n      "duration": %s,\n' "$_v" "$_dur"
+  _o+=$_l
+  # Metadata presence only, as in the text block: no tag value is read into
+  # the document, so nothing private can leak through it.
+  json_opt_to _v "$EGOMAT_IMG_EXIF"
+  json_opt_to _w "$EGOMAT_IMG_ICC"
+  json_opt_to _h "$EGOMAT_IMG_LOCATION"
+  printf -v _l \
+    '      "metadata": {"exif": %s, "icc": %s, "location": %s},\n' \
+    "$_v" "$_w" "$_h"
+  _o+=$_l
+  json_opt_to _v "$EGOMAT_IMG_READER"
+  printf -v _l '      "reader": %s\n    }' "$_v"
+  _o+=$_l
+  printf -v "$_var" '%s' "$_o"
+}
+
+# Print the "info --json" document: the schema version, one object per input
+# in input order, and the summary counts. The records come from the
+# json_files array and the counts from the arguments (the array is read by
+# dynamic scoping, like the files array take_file_list fills).
+info_json_document() {
+  local _n=$1 _readable=$2 _failed=$3 _skipped=$4 _bytes=$5
+  local _i=0
+  printf '{\n'
+  printf '  "schema": "egomat.info/1",\n'
+  printf '  "egomat_version": "%s",\n' "$EGOMAT_VERSION"
+  printf '  "files": [\n'
+  while [ "$_i" -lt "${#json_files[@]}" ]; do
+    [ "$_i" -gt 0 ] && printf ',\n'
+    printf '%s' "${json_files[_i]}"
+    _i=$((_i + 1))
+  done
+  [ "${#json_files[@]}" -gt 0 ] && printf '\n'
+  printf '  ],\n'
+  printf '  "summary": {\n'
+  printf '    "inputs": %d,\n' "$_n"
+  printf '    "readable": %d,\n' "$_readable"
+  printf '    "failed": %d,\n' "$_failed"
+  printf '    "skipped_inputs": %d,\n' "$_skipped"
+  printf '    "bytes": %d\n' "$_bytes"
+  printf '  }\n'
+  printf '}\n'
+}
+
 cmd_info() {
   if args_have_help_flag "$@"; then
     usage_info
     return 0
   fi
   OPT_RECURSIVE=0
+  OPT_JSON=0
   local -a files=()
+  local -a json_files=()
   while [ $# -gt 0 ]; do
     case $1 in
       --files-from|--files-from0)
@@ -1279,6 +1403,8 @@ cmd_info() {
         take_file_list info "${1%%=*}" "${1#*=}"; shift ;;
       --recursive)
         OPT_RECURSIVE=1; shift ;;
+      --json)
+        OPT_JSON=1; shift ;;
       --quiet)
         EGOMAT_LOG_LEVEL=quiet; shift ;;
       --verbose)
@@ -1296,12 +1422,27 @@ cmd_info() {
   # egomat_img_props may need a wildcard-free IM source name (see
   # im_safe_source).
   egomat_install_temp_traps
-  local f fmt sz count=0 total=0 ok=0 failed=0 in_format irc
+  # More than one input is listed as one compact table; a single input
+  # keeps the full block of properties. With --json neither is printed and
+  # every input becomes one object of the JSON document instead.
+  local table=0
+  [ ${#EGOMAT_INPUT_FILES[@]} -gt 1 ] && table=1
+  local f fmt sz px i count=0 total=0 ok=0 failed=0 in_format irc
+  local w_file=4 w_format=6 w_pixels=6
+  local -a row_file=() row_format=() row_pixels=() row_size=()
+  local rec
   for f in "${EGOMAT_INPUT_FILES[@]}"; do
+    # Each input starts from an empty property set: nothing an earlier file
+    # reported may show up in this one's record.
+    egomat_img_props_reset
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       log_warn "not a readable file: $f"
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       failed=$((failed + 1))
+      if [ "$OPT_JSON" -eq 1 ]; then
+        info_json_record_to rec "$f" false "not a readable file" "" ""
+        json_files+=("$rec")
+      fi
       continue
     fi
     # The format shown is read from the contents; a name that disagrees
@@ -1311,6 +1452,10 @@ cmd_info() {
     if [ "$irc" -eq 2 ]; then
       EGOMAT_FAILED=$((EGOMAT_FAILED + 1))
       failed=$((failed + 1))
+      if [ "$OPT_JSON" -eq 1 ]; then
+        info_json_record_to rec "$f" false "not a readable image" "" ""
+        json_files+=("$rec")
+      fi
       continue
     fi
     egomat_img_props "$f"
@@ -1318,41 +1463,93 @@ cmd_info() {
       log_verbose "properties read by $EGOMAT_IMG_READER"
     fmt=$in_format
     sz=$(fsize "$f")
-    printf '%s\n' "$(sanitize_display "$f")"
-    printf '  %-11s : %s\n' format "$(sanitize_display "${fmt:-unknown}")"
-    if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
-      printf '  %-11s : %s\n' pixels "$EGOMAT_IMG_W $EGOMAT_IMG_H"
-      printf '  %-11s : %s\n' megapixels \
-        "$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
-      printf '  %-11s : %s\n' aspect \
-        "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+    if [ "$OPT_JSON" -eq 1 ]; then
+      # The object reports null for the dimensions; the reason goes to
+      # stderr like the table's, so stdout stays only data.
+      if [ -z "$EGOMAT_IMG_W" ] || [ -z "$EGOMAT_IMG_H" ]; then
+        log_warn "cannot read dimensions: $f"
+      fi
+      info_json_record_to rec "$f" true "" "$fmt" "$sz"
+      json_files+=("$rec")
+    elif [ "$table" -eq 1 ]; then
+      # One compact row: name, format, dimensions, size. A value the
+      # readers do not report is "-", and a dimension error is reported
+      # on stderr, so the table on stdout stays clean data.
+      px=-
+      if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+        px="${EGOMAT_IMG_W}x${EGOMAT_IMG_H}"
+      else
+        log_warn "cannot read dimensions: $f"
+      fi
+      row_file+=("$(sanitize_display "$f")")
+      row_format+=("$(sanitize_display "${fmt:--}")")
+      row_pixels+=("$px")
+      row_size+=("$sz ($(human "$sz"))")
     else
-      printf '  %-11s : %s\n' pixels unknown
+      printf '%s\n' "$(sanitize_display "$f")"
+      printf '  %-11s : %s\n' format "$(sanitize_display "${fmt:-unknown}")"
+      if [ -n "$EGOMAT_IMG_W" ] && [ -n "$EGOMAT_IMG_H" ]; then
+        printf '  %-11s : %s\n' pixels "$EGOMAT_IMG_W $EGOMAT_IMG_H"
+        printf '  %-11s : %s\n' megapixels \
+          "$(img_megapixels "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+        printf '  %-11s : %s\n' aspect \
+          "$(img_aspect "$EGOMAT_IMG_W" "$EGOMAT_IMG_H")"
+      else
+        printf '  %-11s : %s\n' pixels unknown
+      fi
+      # A property no reader exposes is left out, never guessed at.
+      [ -n "$EGOMAT_IMG_COLOR" ] &&
+        printf '  %-11s : %s\n' "color space" \
+          "$(sanitize_display "$EGOMAT_IMG_COLOR")"
+      [ -n "$EGOMAT_IMG_DEPTH" ] &&
+        printf '  %-11s : %s\n' "bit depth" "$EGOMAT_IMG_DEPTH"
+      [ -n "$EGOMAT_IMG_ALPHA" ] &&
+        printf '  %-11s : %s\n' alpha "$EGOMAT_IMG_ALPHA"
+      [ -n "$EGOMAT_IMG_ORIENT" ] &&
+        printf '  %-11s : %s\n' orientation \
+          "$(sanitize_display "$EGOMAT_IMG_ORIENT")"
+      [ -n "$EGOMAT_IMG_FRAMES" ] &&
+        printf '  %-11s : %s\n' frames "$EGOMAT_IMG_FRAMES"
+      [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
+        printf '  %-11s : %s\n' duration \
+          "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
+      # Presence only: egomat never prints EXIF, ICC, or GPS tag values, which
+      # can contain private information such as camera serials or coordinates.
+      [ -n "$EGOMAT_IMG_EXIF" ] &&
+        printf '  %-11s : exif: %s, icc: %s, location: %s\n' metadata \
+          "$EGOMAT_IMG_EXIF" "$EGOMAT_IMG_ICC" "$EGOMAT_IMG_LOCATION"
+      printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     fi
-    # A property no reader exposes is left out, never guessed at.
-    [ -n "$EGOMAT_IMG_COLOR" ] &&
-      printf '  %-11s : %s\n' "color space" \
-        "$(sanitize_display "$EGOMAT_IMG_COLOR")"
-    [ -n "$EGOMAT_IMG_DEPTH" ] &&
-      printf '  %-11s : %s\n' "bit depth" "$EGOMAT_IMG_DEPTH"
-    [ -n "$EGOMAT_IMG_ALPHA" ] &&
-      printf '  %-11s : %s\n' alpha "$EGOMAT_IMG_ALPHA"
-    [ -n "$EGOMAT_IMG_ORIENT" ] &&
-      printf '  %-11s : %s\n' orientation \
-        "$(sanitize_display "$EGOMAT_IMG_ORIENT")"
-    [ -n "$EGOMAT_IMG_FRAMES" ] &&
-      printf '  %-11s : %s\n' frames "$EGOMAT_IMG_FRAMES"
-    [ -n "$EGOMAT_IMG_DURATION_CS" ] &&
-      printf '  %-11s : %s\n' duration \
-        "$(img_duration_text "$EGOMAT_IMG_DURATION_CS")"
-    printf '  %-11s : %s (%s)\n' size "$sz" "$(human "$sz")"
     count=$((count + 1))
     ok=$((ok + 1))
     total=$((total + sz))
   done
-  # The total goes to stderr so that stdout stays a plain per-file listing.
-  if [ "$count" -gt 1 ] && [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
-    log_info "$count file(s), $(human "$total") total"
+  # The JSON document is printed after the loop so it can close the array
+  # and carry the summary; --json output is unaffected by --quiet.
+  if [ "$OPT_JSON" -eq 1 ]; then
+    info_json_document "${#json_files[@]}" "$count" "$failed" \
+      "${EGOMAT_SKIPPED_INPUTS:-0}" "$total"
+  fi
+  # The table is printed last so its columns can be as wide as the
+  # widest value: one row per readable file, then the total line. A
+  # file that could not be read gets no row; its message is on stderr.
+  if [ "$table" -eq 1 ] && [ "$count" -gt 0 ] && [ "$OPT_JSON" -ne 1 ]; then
+    for i in "${!row_file[@]}"; do
+      [ "${#row_file[i]}" -gt "$w_file" ] && w_file=${#row_file[i]}
+      [ "${#row_format[i]}" -gt "$w_format" ] && w_format=${#row_format[i]}
+      [ "${#row_pixels[i]}" -gt "$w_pixels" ] && w_pixels=${#row_pixels[i]}
+    done
+    printf '%-*s  %-*s  %-*s  %s\n' \
+      "$w_file" file "$w_format" format "$w_pixels" pixels size
+    for i in "${!row_file[@]}"; do
+      printf '%-*s  %-*s  %-*s  %s\n' \
+        "$w_file" "${row_file[i]}" "$w_format" "${row_format[i]}" \
+        "$w_pixels" "${row_pixels[i]}" "${row_size[i]}"
+    done
+    # The total line is part of the table; --quiet keeps only the rows.
+    if [ "$EGOMAT_LOG_LEVEL" != quiet ]; then
+      printf '%d file(s), %s (%s) total\n' "$count" "$total" "$(human "$total")"
+    fi
   fi
   # Same exit contract as the commands that write files: all inputs
   # unreadable is a failure, some unreadable a partial failure.

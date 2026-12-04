@@ -34,8 +34,8 @@ tests/smoke.sh          end-to-end smoke script
 tests/real-images.sh    real-photo conversion and optimization checks
 ```
 
-The optional Go window and tray app lives in the separate `egomat-gui`
-repository.
+The optional Go window and tray app lives in the separate
+[EgoOSS/egomat-gui repository](https://github.com/EgoOSS/egomat-gui).
 
 Run scripts with `bash <script>` if the checkout does not carry executable
 bits.

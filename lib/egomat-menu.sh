@@ -97,8 +97,40 @@ Menu actions (used by the desktop entries):
   prompt instead.
 
 Global options (before the command):
-  --quiet   --verbose   --no-ui   --ui   --ui=none|auto|dialog
+  --quiet   --verbose   --no-ui   --ui   --ui=none|auto|dialog --config FILE
   (--quiet/--verbose also work after convert, optimize, resize, and info.)
+
+Configuration:
+  A configuration file can hold the everyday defaults of convert,
+  optimize, and resize so they stop being retyped. It is read from
+  ~/.config/egomat/config (or under XDG_CONFIG_HOME when that variable
+  is set), or from the file given with --config or EGOMAT_CONFIG, one
+  "key = value" per line:
+
+    format = webp        target format of convert
+    quality = 82         quality for lossy convert/resize output
+    level = balanced     optimization level of optimize
+    output-dir = ~/web   directory for new outputs (like --outdir)
+    on-conflict = rename rename | skip | overwrite | ask
+    backup = no          optimize keeps a FILE.egomat-orig copy
+    keep-metadata = no   convert keeps EXIF/ICC data
+    jobs = 1             parallel workers; accepted and validated,
+                         but parallel batches are not built yet
+    progress = auto      auto | on | off
+
+  Blank lines and whole-line # comments are ignored. An unknown key or
+  invalid value stops the command before any file is touched, with the
+  file name and line number in the message. Values are read as data,
+  never evaluated, and a leading ~ in output-dir is expanded to the
+  home directory.
+
+  The same format holds named presets: one file per preset in
+  ~/.config/egomat/presets/NAME (or under XDG_CONFIG_HOME), applied
+  with --preset NAME on convert, optimize, or resize. Precedence is
+  fixed: command-line flags override the selected preset, which
+  overrides the configuration file, which overrides the built-in
+  defaults. The EGOMAT_PROGRESS environment variable overrides the
+  progress setting of either file.
 
 Batches of more than one file prefix each per-file message with its
 position, "[3/12]", and draw a one-line progress display with the file
@@ -148,6 +180,9 @@ Usage:
   $EGOMAT_NAME convert [options] -- FILE...
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -f, --format FMT     target format, required: $EGOMAT_TARGETS
                        ("jpeg", "jpe", and "jfif" mean jpg,
                        "tif" means tiff; a leading dot
@@ -200,6 +235,11 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -f, -q, -o, -s, and --on-conflict can be stored in the
+  configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Conversion never writes over the source. Converting photo.jpg to WebP
   writes photo.webp next to it; converting to the same format writes
   photo-egomat.<fmt>. Existing outputs are handled by --on-conflict:
@@ -269,6 +309,9 @@ Usage:
   $EGOMAT_NAME optimize [options] -- FILE...
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -l, --level LEVEL    light | balanced | aggressive (default: balanced)
                        (aliases: lossless/fast, normal/mid,
                        max/heavy; light is lossless, balanced makes a
@@ -306,6 +349,11 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -l, -o, -s, --on-conflict, and --backup can be stored in
+  the configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Each file is optimised on a temporary copy first. The source (or the
   requested output copy) is written only when the candidate is nonempty,
   still readable as an image, and smaller than the input. Without
@@ -365,6 +413,9 @@ GEOMETRY is ImageMagick size syntax, for example:
   x1080      height of 1080 pixels, preserve aspect ratio
 
 Options:
+      --preset NAME    apply the named preset's defaults
+                       (~/.config/egomat/presets/NAME); an explicit
+                       flag always wins over the preset
   -q, --quality N      quality 1-100 when the copy is re-encoded with a
                        lossy codec (jpg, webp, avif); default: the
                        backend's own (jpg 88, webp 82, avif 60). A
@@ -404,6 +455,11 @@ Options:
   -h, --help           show this help and exit
 
 Behaviour:
+  The defaults of -q, -o, -s, and --on-conflict can be stored in the
+  configuration file or in a named preset applied with --preset (see
+  Configuration in "egomat help" or docs/usage.md); an explicit flag
+  always wins over the preset and the file, and the preset wins over
+  the file.
   Resize writes a new file, e.g. photo.jpg resized to 1600 becomes
   photo-resized.jpg next to the source. The format written is the one
   the contents have, not the one the name claims: a PNG called photo.jpg
@@ -449,7 +505,7 @@ EOF
 usage_info() {
   cat <<EOF
 $EGOMAT_NAME info — show image properties: format, dimensions, color,
-and size.
+metadata presence, and size.
 
 Usage:
   $EGOMAT_NAME info [options] FILE...
@@ -468,6 +524,8 @@ Options:
                        several lists may be given; standard input can be
                        listed once
       --files-from0 FILE like --files-from, but NUL-separated
+      --json            print one JSON document for scripts instead of
+                       the text block or table (see below)
       --quiet           print only errors (no total line)
       --verbose         print backend decisions and errors
   -h, --help           show this help and exit
@@ -477,19 +535,46 @@ Behaviour:
   expose: the format read from the contents, pixel dimensions,
   megapixels, aspect ratio, color space, bit depth, alpha channel,
   orientation, frame count, duration for animated or timed images, and
-  the byte size. A property no reader can see is left out instead of
-  guessed at (orientation is shown only when the file states one), and
-  the format shown is read from the contents; a name that disagrees
-  gets a warning naming both. Files that are not readable are reported
-  on
-  stderr and skipped; a file that nothing here can open is reported as
-  not a readable image and counted as a failure. info never modifies a
-  file. A "N file(s), SIZE total" line goes to standard error when more
-  than one file is listed. As for the other
-  commands, exit status 1 means no input could be read and 3 means only
-  some could. Use "--" before file names that begin with a dash. Global
-  --quiet/--verbose go before the command, e.g.
+  the byte size. When ImageMagick reads the file, a "metadata" line
+  shows yes/no markers for EXIF data, an embedded ICC profile, and EXIF
+  location data. Only presence is reported: EXIF, ICC, and GPS tag
+  values are never printed, so nothing private leaks into a listing or
+  log. A property no reader can see is left out instead of guessed at;
+  orientation is shown only when the file states one, and the format
+  shown is read from the contents; a name that disagrees gets a warning
+  naming both. With more than one file the blocks become a compact
+  table instead: a header line, one row per readable file with name,
+  format, pixels (WIDTHxHEIGHT), and size, and a "N file(s), SIZE
+  total" line at the end. A value the readers do not report shows as
+  "-", and the table on standard output is only data: a file that
+  cannot be read gets no row, and every error, including dimensions no
+  reader reports, goes to standard error. --quiet omits the total
+  line. A file that nothing here can open is reported as not a
+  readable image and counted as a failure. info never modifies a file.
+  As for the other commands, exit status 1 means no input could be read
+  and 3 means only some could. Use "--" before file names that begin
+  with a dash. Global --quiet/--verbose go before the command, e.g.
   "$EGOMAT_NAME --verbose info photo.png".
+
+  With --json, standard output is a single JSON document and nothing
+  else: the schema version, one object per input in input order, and a
+  summary with the input, readable, failed, and skipped-input counts
+  and the total bytes. Every message, warning, and error still goes to
+  standard error. Each object always carries the same keys: path (the
+  input exactly as given), readable (true or false), error (null, or
+  the reason when readable is false), format, bytes, width, height,
+  megapixels, aspect, color_space, bit_depth, alpha, orientation,
+  frames, duration (seconds), metadata ({exif, icc, location}, each
+  "yes", "no", or null), and reader. A property no reader reports is
+  null, never guessed at and never missing. Unlike the text table, an
+  input that cannot be read still gets its object, so every input can
+  be matched to its result. Names are JSON-escaped rather than
+  stripped: the document shows the exact input text and, whatever the
+  name holds, stays valid UTF-8 JSON with no control character in it.
+  The schema version is "egomat.info/1"; within version 1 the keys,
+  types, and units do not change, and any change to them publishes a
+  new version. The full schema is documented in docs/usage.md. --json
+  output is unaffected by --quiet.
 
 Examples:
   $EGOMAT_NAME info photo.png
@@ -497,6 +582,8 @@ Examples:
   $EGOMAT_NAME info *.jpg
   $EGOMAT_NAME info --recursive photos/
   $EGOMAT_NAME info --quiet --recursive photos/
+  $EGOMAT_NAME info --json photo.png
+  $EGOMAT_NAME info --json --recursive photos/ >report.json
   $EGOMAT_NAME info -- -odd-image.png
   $EGOMAT_NAME info --files-from list.txt
   $EGOMAT_NAME help info

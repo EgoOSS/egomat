@@ -7,6 +7,19 @@
 #
 #   source /path/to/egomat/share/completions/egomat.bash
 
+# Preset names matching the prefix $1: the plain file names in
+# ~/.config/egomat/presets (or under XDG_CONFIG_HOME), one file per preset.
+_egomat_preset_names() {
+  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/egomat/presets" p
+  for p in "$dir"/*; do
+    [ -f "$p" ] || continue
+    p=${p##*/}
+    case $p in
+      "$1"*) printf '%s\n' "$p" ;;
+    esac
+  done
+}
+
 _egomat_complete() {
   local cur prev cmd cmd_i word i want f
   local commands="convert optimize resize info formats doctor assistant menu install uninstall version help completion"
@@ -49,8 +62,11 @@ _egomat_complete() {
     -o|--outdir|--output-dir|--prefix)
       COMPREPLY=( $(compgen -d -- "$cur") )
       return 0 ;;
-    --files-from|--files-from0)
+    --files-from|--files-from0|--config)
       COMPREPLY=( $(compgen -f -- "$cur") )
+      return 0 ;;
+    --preset)
+      mapfile -t COMPREPLY < <(_egomat_preset_names "$cur")
       return 0 ;;
     -q|--quality|-r|--resize|--size|-s|--suffix)
       return 0 ;;
@@ -60,6 +76,9 @@ _egomat_complete() {
   case $cur in
     --files-from=*|--files-from0=*)
       COMPREPLY=( $(compgen -f -- "${cur#*=}") )
+      return 0 ;;
+    --preset=*)
+      mapfile -t COMPREPLY < <(_egomat_preset_names "${cur#*=}")
       return 0 ;;
   esac
 
@@ -74,7 +93,7 @@ _egomat_complete() {
     case $word in
       --) end_opts=1 ;;
       --*=*) ;;
-      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to)
+      -f|--format|-q|--quality|-r|--resize|--size|-o|--outdir|--output-dir|-s|--suffix|-l|--level|--on-conflict|--prefix|--files-from|--files-from0|--from|--to|--preset)
         want=1 ;;
       -*) ;;
       *) pos+=("$word") ;;
@@ -84,15 +103,15 @@ _egomat_complete() {
   if [ "$end_opts" -eq 0 ] && [[ $cur == -* ]]; then
     case $cmd in
       "")
-        opts="-h --help --quiet --verbose --no-ui --ui" ;;
+        opts="-h --help --quiet --verbose --no-ui --ui --config" ;;
       convert)
-        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
+        opts="-f --format -q --quality -r --resize --size -o --outdir --output-dir -s --suffix --on-conflict --overwrite --keep-metadata --delete-source --preset --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       optimize)
-        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
+        opts="-l --level -o --outdir --output-dir -s --suffix --on-conflict --backup --force --preset --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       resize)
-        opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
+        opts="-q --quality -o --outdir --output-dir -s --suffix --on-conflict --overwrite --preset --recursive --files-from --files-from0 --dry-run --fail-fast --no-progress --quiet --verbose -h --help" ;;
       info)
-        opts="--recursive --files-from --files-from0 --quiet --verbose -h --help" ;;
+        opts="--recursive --files-from --files-from0 --json --quiet --verbose -h --help" ;;
       formats)
         opts="--from --to -h --help" ;;
       install)
